@@ -1,5 +1,6 @@
 package co.fixgo.request.clients;
 
+import co.fixgo.request.models.Quote;
 import co.fixgo.request.models.ServiceRequest;
 import java.util.List;
 import org.slf4j.Logger;
@@ -24,6 +25,12 @@ public class FakeNotificationClient implements NotificationClient {
     @Override
     public void notifyStatusChanged(ServiceRequest request) {
         log.info("Notificación simulada: la solicitud {} pasó a {}", request.getId(), request.getStatus());
+    }
+
+    @Override
+    public void notifyQuoteReceived(ServiceRequest request, Quote quote) {
+        log.info("Notificación simulada: la solicitud {} recibió la cotización {} del profesional {}",
+                request.getId(), quote.getId(), quote.getProviderId());
     }
 
     @Override

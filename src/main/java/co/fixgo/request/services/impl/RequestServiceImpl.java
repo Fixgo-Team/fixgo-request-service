@@ -6,6 +6,7 @@ import co.fixgo.request.clients.NotificationClient;
 import co.fixgo.request.clients.ProviderDirectory;
 import co.fixgo.request.clients.ServiceTypeInfo;
 import co.fixgo.request.dto.CancelRequestDTO;
+import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.DateSlotDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
@@ -16,12 +17,14 @@ import co.fixgo.request.exceptions.ForbiddenOperationException;
 import co.fixgo.request.exceptions.InvalidRequestDataException;
 import co.fixgo.request.exceptions.ResourceNotFoundException;
 import co.fixgo.request.mappers.RequestMapper;
+import co.fixgo.request.models.QuoteStatus;
 import co.fixgo.request.models.RequestDateSlot;
 import co.fixgo.request.models.RequestMode;
 import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.models.ServiceRequest;
 import co.fixgo.request.policies.RequestPolicy;
 import co.fixgo.request.policies.RequestTransitionPolicy;
+import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
@@ -49,6 +52,7 @@ public class RequestServiceImpl implements RequestService {
 
     private final ServiceRequestRepository serviceRequestRepository;
     private final RequestDateSlotRepository slotRepository;
+    private final QuoteRepository quoteRepository;
     private final RequestMapper requestMapper;
     private final CatalogClient catalogClient;
     private final NotificationClient notificationClient;
@@ -60,6 +64,7 @@ public class RequestServiceImpl implements RequestService {
 
     public RequestServiceImpl(ServiceRequestRepository serviceRequestRepository,
                               RequestDateSlotRepository slotRepository,
+                              QuoteRepository quoteRepository,
                               RequestMapper requestMapper,
                               CatalogClient catalogClient,
                               NotificationClient notificationClient,
@@ -70,6 +75,7 @@ public class RequestServiceImpl implements RequestService {
                               Clock clock) {
         this.serviceRequestRepository = serviceRequestRepository;
         this.slotRepository = slotRepository;
+        this.quoteRepository = quoteRepository;
         this.requestMapper = requestMapper;
         this.catalogClient = catalogClient;
         this.notificationClient = notificationClient;
@@ -180,6 +186,8 @@ public class RequestServiceImpl implements RequestService {
         policies.forEach(policy -> policy.validate(request, serviceType));
         ServiceRequest saved = serviceRequestRepository.save(request);
         if (saved.getMode() == RequestMode.SCHEDULED) {
+            // RF3.3: las cotizaciones recibidas quedan obsoletas; el profesional debe cotizar de nuevo
+            quoteRepository.changeStatus(saved.getId(), QuoteStatus.OPEN, QuoteStatus.OUTDATED, null);
             slotRepository.deleteByRequestId(saved.getId());
             slotRepository.saveAll(requestMapper.toSlots(saved.getId(), dto.getDateSlots()));
         }
@@ -206,6 +214,48 @@ public class RequestServiceImpl implements RequestService {
         if (saved.getMode() == RequestMode.URGENT && previous == RequestStatus.PENDING) {
             withdrawOffers(saved.getId());
         }
+        if (saved.getMode() == RequestMode.SCHEDULED && previous == RequestStatus.OPEN) {
+            // RF3.4: retira las cotizaciones abiertas
+            quoteRepository.changeStatus(saved.getId(), QuoteStatus.OPEN, QuoteStatus.REJECTED, null);
+        }
+        notificationClient.notifyStatusChanged(saved);
+        return toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public RequestResponseDTO changeStatus(Long id, ChangeStatusDTO dto, CurrentActor actor) {
+        ServiceRequest request = getOrThrow(id);
+        RequestStatus from = request.getStatus();
+        RequestStatus target = dto.getStatus();
+
+        if (target == RequestStatus.CANCELLED) {
+            throw new BusinessRuleException("USE_CANCEL_ENDPOINT",
+                    "Para cancelar usa PATCH /api/v1/requests/{id}/cancel con el motivo.");
+        }
+        if (from == RequestStatus.OPEN && target == RequestStatus.ACCEPTED) {
+            throw new BusinessRuleException("USE_QUOTE_ACCEPTANCE",
+                    "Una solicitud programada se acepta aceptando una de sus cotizaciones.");
+        }
+        if (from == RequestStatus.PENDING && target == RequestStatus.OPEN) {
+            throw new BusinessRuleException("CONVERSION_NOT_AVAILABLE",
+                    "Convertir una urgencia en programada (RF3.6) todavía no está disponible.");
+        }
+        transitionPolicy.check(from, target, actor.role());
+
+        if (from == RequestStatus.PENDING && target == RequestStatus.ACCEPTED) {
+            // RF3.5: acepta el profesional de la oferta, o el sistema (dispatch) indica a quién asignó
+            Long providerId = actor.is(ActorRole.PROVIDER) ? actor.userId() : dto.getProviderId();
+            if (providerId == null) {
+                throw new InvalidRequestDataException("providerId", "Indica el profesional asignado.");
+            }
+            request.setProviderId(providerId);
+        } else if (actor.is(ActorRole.PROVIDER) && !actor.userId().equals(request.getProviderId())) {
+            throw new ForbiddenOperationException("Solo el profesional asignado puede cambiar el estado de esta solicitud.");
+        }
+
+        request.setStatus(target);
+        ServiceRequest saved = serviceRequestRepository.save(request);
         notificationClient.notifyStatusChanged(saved);
         return toResponse(saved);
     }

@@ -3,6 +3,8 @@ package co.fixgo.request.services.impl;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,20 +16,26 @@ import co.fixgo.request.clients.NotificationClient;
 import co.fixgo.request.clients.ProviderDirectory;
 import co.fixgo.request.clients.ServiceTypeInfo;
 import co.fixgo.request.dto.CancelRequestDTO;
+import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.DateSlotDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
 import co.fixgo.request.exceptions.BusinessRuleException;
+import co.fixgo.request.exceptions.DependencyUnavailableException;
 import co.fixgo.request.exceptions.ForbiddenOperationException;
 import co.fixgo.request.exceptions.InvalidRequestDataException;
 import co.fixgo.request.exceptions.ResourceNotFoundException;
+import co.fixgo.request.exceptions.ZoneNotResolvedException;
 import co.fixgo.request.mappers.RequestMapper;
+import co.fixgo.request.models.QuoteStatus;
+import co.fixgo.request.models.RequestDateSlot;
 import co.fixgo.request.models.RequestMode;
 import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.models.ServiceRequest;
 import co.fixgo.request.policies.RequestTransitionPolicy;
 import co.fixgo.request.policies.VehicleDataPolicy;
+import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
@@ -63,8 +71,12 @@ class RequestServiceImplTest {
     private final AtomicLong ids = new AtomicLong(100);
 
     private ServiceRequestRepository repository;
+    private RequestDateSlotRepository slotRepository;
+    private QuoteRepository quoteRepository;
     private CatalogClient catalogClient;
     private NotificationClient notificationClient;
+    private DispatchClient dispatchClient;
+    private ProviderDirectory providerDirectory;
     private RequestServiceImpl service;
 
     @BeforeEach
@@ -72,9 +84,14 @@ class RequestServiceImplTest {
         repository = mock(ServiceRequestRepository.class);
         catalogClient = mock(CatalogClient.class);
         notificationClient = mock(NotificationClient.class);
-        service = new RequestServiceImpl(repository, mock(RequestDateSlotRepository.class), new RequestMapper(),
-                catalogClient, notificationClient, mock(DispatchClient.class), mock(ProviderDirectory.class),
-                new RequestTransitionPolicy(), List.of(new VehicleDataPolicy()), Clock.fixed(NOW, ZoneOffset.UTC));
+        slotRepository = mock(RequestDateSlotRepository.class);
+        quoteRepository = mock(QuoteRepository.class);
+        dispatchClient = mock(DispatchClient.class);
+        providerDirectory = mock(ProviderDirectory.class);
+        service = new RequestServiceImpl(repository, slotRepository, quoteRepository, new RequestMapper(), catalogClient,
+                notificationClient, dispatchClient, providerDirectory, new RequestTransitionPolicy(),
+                List.of(new VehicleDataPolicy()), Clock.fixed(NOW, ZoneOffset.UTC));
+        when(slotRepository.saveAll(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
 
         when(catalogClient.findServiceType(serviceTypeId)).thenReturn(Optional.of(serviceType(true, true)));
         when(repository.save(any(ServiceRequest.class))).thenAnswer(invocation -> {
@@ -483,6 +500,314 @@ class RequestServiceImplTest {
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Fase 4: franjas (RF3.2), emparejamiento de urgencias (RF3.5) y aviso a profesionales (RN-02)
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    void urgentRequestAsksDispatchForMatching() {
+        service.create(urgentDto(), CLIENT);
+
+        verify(dispatchClient).requestMatching(any(ServiceRequest.class));
+        verify(providerDirectory, never()).findProvidersFor(any(), any());
+        verify(slotRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void urgentRequestIsNotCreatedWhenDispatchIsUnavailable() {
+        doThrow(new DependencyUnavailableException("dispatch-matchmaking", "Intenta de nuevo."))
+                .when(dispatchClient).requestMatching(any(ServiceRequest.class));
+
+        assertThatThrownBy(() -> service.create(urgentDto(), CLIENT))
+                .isInstanceOf(DependencyUnavailableException.class);
+        verify(notificationClient, never()).notifyRequestCreated(any());
+    }
+
+    @Test
+    void urgentRequestFailsWhenDispatchCannotResolveTheZone() {
+        doThrow(new ZoneNotResolvedException()).when(dispatchClient).requestMatching(any(ServiceRequest.class));
+
+        assertThatThrownBy(() -> service.create(urgentDto(), CLIENT))
+                .isInstanceOfSatisfying(ZoneNotResolvedException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("ZONE_NOT_RESOLVED"));
+    }
+
+    @Test
+    void scheduledRequestStoresSlotsAndNotifiesCandidateProviders() {
+        when(providerDirectory.findProvidersFor(serviceTypeId, 3L)).thenReturn(List.of(201L, 202L));
+
+        RequestResponseDTO result = service.create(scheduledDto(), CLIENT);
+
+        assertThat(result.getDateSlots()).hasSize(1);
+        verify(slotRepository).saveAll(anyList());
+        verify(notificationClient).notifyProviders(any(ServiceRequest.class), org.mockito.ArgumentMatchers.eq(List.of(201L, 202L)));
+        verify(dispatchClient, never()).requestMatching(any());
+    }
+
+    @Test
+    void scheduledRequestWithoutCandidatesDoesNotNotifyProviders() {
+        when(providerDirectory.findProvidersFor(serviceTypeId, 3L)).thenReturn(List.of());
+
+        service.create(scheduledDto(), CLIENT);
+
+        verify(notificationClient, never()).notifyProviders(any(), anyList());
+    }
+
+    @Test
+    void scheduledRequestIsCreatedEvenIfTheProviderDirectoryIsDown() {
+        when(providerDirectory.findProvidersFor(serviceTypeId, 3L))
+                .thenThrow(new DependencyUnavailableException("provider-service", "No responde."));
+
+        RequestResponseDTO result = service.create(scheduledDto(), CLIENT);
+
+        assertThat(result.getStatus()).isEqualTo(RequestStatus.OPEN);
+        verify(notificationClient).notifyRequestCreated(any(ServiceRequest.class));
+    }
+
+    @Test
+    void scheduledRequestWithoutSlotsIsRejected() {
+        CreateRequestDTO dto = scheduledDto();
+        dto.setDateSlots(List.of());
+
+        assertThatThrownBy(() -> service.create(dto, CLIENT))
+                .isInstanceOfSatisfying(InvalidRequestDataException.class,
+                        ex -> assertThat(ex.getDetails()).containsKey("dateSlots"));
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void slotThatEndsBeforeItStartsIsRejected() {
+        CreateRequestDTO dto = scheduledDto();
+        dto.setDateSlots(List.of(new DateSlotDTO(NOW.plus(Duration.ofDays(1)), NOW.plus(Duration.ofHours(20)))));
+
+        assertThatThrownBy(() -> service.create(dto, CLIENT))
+                .isInstanceOf(InvalidRequestDataException.class);
+    }
+
+    @Test
+    void slotsThatAreAllInThePastAreRejected() {
+        CreateRequestDTO dto = scheduledDto();
+        dto.setDateSlots(List.of(new DateSlotDTO(NOW.minus(Duration.ofDays(2)), NOW.minus(Duration.ofDays(1)))));
+
+        assertThatThrownBy(() -> service.create(dto, CLIENT))
+                .isInstanceOf(InvalidRequestDataException.class);
+    }
+
+    @Test
+    void updatingAScheduledRequestReplacesItsSlots() {
+        ServiceRequest existing = existingScheduled(RequestStatus.OPEN);
+        UpdateRequestDTO dto = new UpdateRequestDTO();
+        dto.setDescription("Ahora también hace ruido");
+        dto.setAddress("Calle 11 # 6-30, Neiva");
+        dto.setZoneId(3L);
+        dto.setDateSlots(List.of(slot(Duration.ofDays(2), Duration.ofHours(2))));
+
+        service.update(existing.getId(), dto, CLIENT);
+
+        verify(slotRepository).deleteByRequestId(existing.getId());
+        verify(slotRepository).saveAll(anyList());
+        // RF3.3: las cotizaciones recibidas quedan obsoletas
+        verify(quoteRepository).changeStatus(existing.getId(), QuoteStatus.OPEN, QuoteStatus.OUTDATED, null);
+    }
+
+    @Test
+    void cancellingAnOpenScheduledRequestRejectsItsOpenQuotes() {
+        ServiceRequest open = existingScheduled(RequestStatus.OPEN);
+
+        service.cancel(open.getId(), new CancelRequestDTO("Ya no lo necesito"), CLIENT);
+
+        verify(quoteRepository).changeStatus(open.getId(), QuoteStatus.OPEN, QuoteStatus.REJECTED, null);
+        verify(dispatchClient, never()).withdrawOffers(any());
+    }
+
+    @Test
+    void cancellingAPendingUrgentRequestWithdrawsItsOffers() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        service.cancel(pending.getId(), new CancelRequestDTO("Ya no lo necesito"), CLIENT);
+
+        verify(dispatchClient).withdrawOffers(pending.getId());
+    }
+
+    @Test
+    void cancellationSucceedsEvenIfDispatchCannotWithdrawTheOffers() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+        doThrow(new DependencyUnavailableException("dispatch-matchmaking", "No responde."))
+                .when(dispatchClient).withdrawOffers(pending.getId());
+
+        assertThat(service.cancel(pending.getId(), new CancelRequestDTO("Ya no lo necesito"), CLIENT).getStatus())
+                .isEqualTo(RequestStatus.CANCELLED);
+    }
+
+    @Test
+    void cancellingAnAcceptedRequestDoesNotCallDispatch() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+
+        service.cancel(accepted.getId(), new CancelRequestDTO("Cambio de planes"), CLIENT);
+
+        verify(dispatchClient, never()).withdrawOffers(any());
+    }
+
+    @Test
+    void listingReturnsTheSlotsOfEachRequest() {
+        ServiceRequest scheduled = existingScheduled(RequestStatus.OPEN);
+        RequestDateSlot slot = new RequestDateSlot();
+        slot.setRequestId(scheduled.getId());
+        slot.setStartsAt(NOW.plus(Duration.ofDays(1)));
+        slot.setEndsAt(NOW.plus(Duration.ofDays(1)).plus(Duration.ofHours(2)));
+        when(repository.findByClientIdOrderByCreatedAtDesc(55L)).thenReturn(List.of(scheduled));
+        when(slotRepository.findByRequestIdInOrderByStartsAtAsc(List.of(scheduled.getId()))).thenReturn(List.of(slot));
+
+        List<RequestResponseDTO> result = service.findAll(null, null, CLIENT);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getDateSlots()).hasSize(1);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Cambio de estado (RF4.2, tabla 26)
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    void providerAcceptsAPendingUrgentRequestAndIsAssigned() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        RequestResponseDTO result = service.changeStatus(pending.getId(),
+                new ChangeStatusDTO(RequestStatus.ACCEPTED, null), PROVIDER);
+
+        assertThat(result.getStatus()).isEqualTo(RequestStatus.ACCEPTED);
+        assertThat(result.getProviderId()).isEqualTo(77L);
+        verify(notificationClient).notifyStatusChanged(pending);
+    }
+
+    @Test
+    void systemAssignsTheProviderChosenByDispatch() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        RequestResponseDTO result = service.changeStatus(pending.getId(),
+                new ChangeStatusDTO(RequestStatus.ACCEPTED, 201L), SERVICE);
+
+        assertThat(result.getProviderId()).isEqualTo(201L);
+    }
+
+    @Test
+    void systemMustSayWhichProviderItAssigned() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        assertThatThrownBy(() -> service.changeStatus(pending.getId(),
+                new ChangeStatusDTO(RequestStatus.ACCEPTED, null), SERVICE))
+                .isInstanceOfSatisfying(InvalidRequestDataException.class,
+                        ex -> assertThat(ex.getDetails()).containsKey("providerId"));
+    }
+
+    @Test
+    void assignedProviderAdvancesStepByStep() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+        accepted.setProviderId(77L);
+
+        assertThat(service.changeStatus(accepted.getId(), new ChangeStatusDTO(RequestStatus.ON_THE_WAY, null), PROVIDER)
+                .getStatus()).isEqualTo(RequestStatus.ON_THE_WAY);
+        assertThat(service.changeStatus(accepted.getId(), new ChangeStatusDTO(RequestStatus.IN_PROGRESS, null), PROVIDER)
+                .getStatus()).isEqualTo(RequestStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void anotherProviderCannotAdvanceTheRequest() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+        accepted.setProviderId(78L);
+
+        assertThatThrownBy(() -> service.changeStatus(accepted.getId(),
+                new ChangeStatusDTO(RequestStatus.ON_THE_WAY, null), PROVIDER))
+                .isInstanceOf(ForbiddenOperationException.class);
+        verify(repository, never()).save(accepted);
+    }
+
+    @Test
+    void stepsCannotBeSkipped() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+        accepted.setProviderId(77L);
+
+        assertThatThrownBy(() -> service.changeStatus(accepted.getId(),
+                new ChangeStatusDTO(RequestStatus.IN_PROGRESS, null), PROVIDER))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("code").isEqualTo("INVALID_STATUS_TRANSITION");
+    }
+
+    @Test
+    void onlyTheSystemCompletesARequest() {
+        ServiceRequest inProgress = existing(RequestStatus.IN_PROGRESS);
+        inProgress.setProviderId(77L);
+
+        assertThatThrownBy(() -> service.changeStatus(inProgress.getId(),
+                new ChangeStatusDTO(RequestStatus.COMPLETED, null), PROVIDER))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThat(service.changeStatus(inProgress.getId(), new ChangeStatusDTO(RequestStatus.COMPLETED, null), SERVICE)
+                .getStatus()).isEqualTo(RequestStatus.COMPLETED);
+    }
+
+    @Test
+    void systemExpiresAnOpenScheduledRequest() {
+        ServiceRequest open = existingScheduled(RequestStatus.OPEN);
+
+        assertThat(service.changeStatus(open.getId(), new ChangeStatusDTO(RequestStatus.EXPIRED, null), SERVICE)
+                .getStatus()).isEqualTo(RequestStatus.EXPIRED);
+    }
+
+    @Test
+    void cancellingThroughTheStatusEndpointIsRejected() {
+        ServiceRequest open = existing(RequestStatus.OPEN);
+
+        assertThatThrownBy(() -> service.changeStatus(open.getId(),
+                new ChangeStatusDTO(RequestStatus.CANCELLED, null), CLIENT))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("code").isEqualTo("USE_CANCEL_ENDPOINT");
+    }
+
+    @Test
+    void scheduledRequestIsAcceptedOnlyThroughAQuote() {
+        ServiceRequest open = existingScheduled(RequestStatus.OPEN);
+
+        assertThatThrownBy(() -> service.changeStatus(open.getId(),
+                new ChangeStatusDTO(RequestStatus.ACCEPTED, null), CLIENT))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("code").isEqualTo("USE_QUOTE_ACCEPTANCE");
+    }
+
+    @Test
+    void convertingAnUrgentRequestIsNotAvailableYet() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        assertThatThrownBy(() -> service.changeStatus(pending.getId(),
+                new ChangeStatusDTO(RequestStatus.OPEN, null), CLIENT))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting("code").isEqualTo("CONVERSION_NOT_AVAILABLE");
+    }
+
+    @Test
+    void clientCannotAdvanceItsOwnRequest() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+        accepted.setProviderId(77L);
+
+        assertThatThrownBy(() -> service.changeStatus(accepted.getId(),
+                new ChangeStatusDTO(RequestStatus.ON_THE_WAY, null), CLIENT))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    private DateSlotDTO slot(Duration fromNow, Duration length) {
+        Instant start = NOW.plus(fromNow);
+        return new DateSlotDTO(start, start.plus(length));
+    }
+
+    private ServiceRequest existingScheduled(RequestStatus status) {
+        ServiceRequest request = existing(status);
+        request.setMode(RequestMode.SCHEDULED);
+        request.setLatitude(null);
+        request.setLongitude(null);
+        request.setAddress("Calle 10 # 5-20, Neiva");
+        request.setZoneId(3L);
+        return request;
+    }
+
     private ServiceTypeInfo vehicleServiceType() {
         return new ServiceTypeInfo(serviceTypeId, true, true, new BigDecimal("85000.00"), false, true);
     }
@@ -512,11 +837,6 @@ class RequestServiceImplTest {
         dto.setAddress("Calle 10 # 5-20, Neiva");
         dto.setDateSlots(List.of(slot(Duration.ofDays(1), Duration.ofHours(3))));
         return dto;
-    }
-
-    private DateSlotDTO slot(Duration fromNow, Duration length) {
-        Instant start = NOW.plus(fromNow);
-        return new DateSlotDTO(start, start.plus(length));
     }
 
     private ServiceRequest existing(RequestStatus status) {
