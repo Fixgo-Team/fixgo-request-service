@@ -118,6 +118,13 @@ public class GlobalExceptionHandler {
                 "La operación entra en conflicto con los datos existentes.", null);
     }
 
+    /** 503: un servicio del que depende la operación no respondió a tiempo (RNF-12). El nombre del servicio solo va al log. */
+    @ExceptionHandler(DependencyUnavailableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleDependencyUnavailable(DependencyUnavailableException ex) {
+        log.warn("Dependencia no disponible: {} ({})", ex.getDependency(), ex.getMessage());
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "DEPENDENCY_UNAVAILABLE", ex.getMessage(), null);
+    }
+
     /** 500: error no previsto. El detalle queda solo en el log; nunca se envía el stack trace al cliente. */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception ex, HttpServletRequest request) {
