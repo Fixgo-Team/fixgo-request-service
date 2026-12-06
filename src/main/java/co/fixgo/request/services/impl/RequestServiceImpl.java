@@ -8,24 +8,28 @@ import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
 import co.fixgo.request.exceptions.BusinessRuleException;
+import co.fixgo.request.exceptions.ForbiddenOperationException;
 import co.fixgo.request.exceptions.InvalidRequestDataException;
 import co.fixgo.request.exceptions.ResourceNotFoundException;
 import co.fixgo.request.mappers.RequestMapper;
 import co.fixgo.request.models.RequestMode;
 import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.models.ServiceRequest;
+import co.fixgo.request.policies.RequestPolicy;
+import co.fixgo.request.policies.RequestTransitionPolicy;
 import co.fixgo.request.repositories.ServiceRequestRepository;
+import co.fixgo.request.security.ActorRole;
+import co.fixgo.request.security.CurrentActor;
 import co.fixgo.request.services.RequestService;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Reglas de negocio de las solicitudes. Las dependencias llegan por constructor (RNF-25),
+ * Reglas de negocio de las solicitudes. Las dependencias llegan por constructor (RNF-30),
  * y el catálogo y las notificaciones se usan a través de interfaces (principio D de SOLID).
  */
 @Service
@@ -35,20 +39,30 @@ public class RequestServiceImpl implements RequestService {
     private final RequestMapper requestMapper;
     private final CatalogClient catalogClient;
     private final NotificationClient notificationClient;
+    private final RequestTransitionPolicy transitionPolicy;
+    private final List<RequestPolicy> policies;
+    private final Clock clock;
 
     public RequestServiceImpl(ServiceRequestRepository serviceRequestRepository,
                               RequestMapper requestMapper,
                               CatalogClient catalogClient,
-                              NotificationClient notificationClient) {
+                              NotificationClient notificationClient,
+                              RequestTransitionPolicy transitionPolicy,
+                              List<RequestPolicy> policies,
+                              Clock clock) {
         this.serviceRequestRepository = serviceRequestRepository;
         this.requestMapper = requestMapper;
         this.catalogClient = catalogClient;
         this.notificationClient = notificationClient;
+        this.transitionPolicy = transitionPolicy;
+        this.policies = policies;
+        this.clock = clock;
     }
 
     @Override
     @Transactional
-    public RequestResponseDTO create(CreateRequestDTO dto) {
+    public RequestResponseDTO create(CreateRequestDTO dto, CurrentActor actor) {
+        requireRole(actor, ActorRole.CLIENT);
         ServiceTypeInfo serviceType = catalogClient.findServiceType(dto.getServiceTypeId())
                 .orElseThrow(() -> new InvalidRequestDataException("serviceTypeId", "El subservicio no existe."));
 
@@ -59,11 +73,17 @@ public class RequestServiceImpl implements RequestService {
         if (dto.getMode() == RequestMode.URGENT && !serviceType.urgentAllowed()) {
             throw new BusinessRuleException("URGENT_MODE_NOT_ALLOWED", "Este subservicio no admite el modo urgente.");
         }
-        validateLocation(dto.getMode(), dto.getAddress(), dto.getLatitude(), dto.getLongitude());
+        validateLocation(dto.getMode(), dto.getAddress(), dto.getLatitude(), dto.getLongitude(), dto.getZoneId());
 
         ServiceRequest request = requestMapper.toEntity(dto);
-        // Anexo A.3: una urgencia empieza en PENDING y una programada en OPEN
+        request.setClientId(actor.userId());
+        policies.forEach(policy -> policy.validate(request, serviceType));
+        // Anexo A.4: una urgencia empieza en PENDING y una programada en OPEN
         request.setStatus(dto.getMode() == RequestMode.URGENT ? RequestStatus.PENDING : RequestStatus.OPEN);
+        // RN-09: en una urgencia el valor acordado es el precio de referencia vigente al crear
+        if (dto.getMode() == RequestMode.URGENT) {
+            request.setAgreedValue(serviceType.referencePrice());
+        }
 
         ServiceRequest saved = serviceRequestRepository.save(request);
         notificationClient.notifyRequestCreated(saved);
@@ -72,73 +92,129 @@ public class RequestServiceImpl implements RequestService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<RequestResponseDTO> findAll(UUID clientId, RequestStatus status) {
-        List<ServiceRequest> requests;
-        if (clientId != null && status != null) {
-            requests = serviceRequestRepository.findByClientIdAndStatusOrderByCreatedAtDesc(clientId, status);
-        } else if (clientId != null) {
-            requests = serviceRequestRepository.findByClientIdOrderByCreatedAtDesc(clientId);
-        } else if (status != null) {
-            requests = serviceRequestRepository.findByStatusOrderByCreatedAtDesc(status);
-        } else {
-            requests = serviceRequestRepository.findAllByOrderByCreatedAtDesc();
-        }
+    public List<RequestResponseDTO> findAll(Long clientId, RequestStatus status, CurrentActor actor) {
+        List<ServiceRequest> requests = switch (actor.role()) {
+            case CLIENT -> {
+                if (clientId != null && !clientId.equals(actor.userId())) {
+                    throw new ForbiddenOperationException("Solo puedes consultar tus propias solicitudes.");
+                }
+                yield status == null
+                        ? serviceRequestRepository.findByClientIdOrderByCreatedAtDesc(actor.userId())
+                        : serviceRequestRepository.findByClientIdAndStatusOrderByCreatedAtDesc(actor.userId(), status);
+            }
+            case PROVIDER -> {
+                if (clientId != null) {
+                    throw new ForbiddenOperationException("Solo puedes consultar las solicitudes que tienes asignadas.");
+                }
+                yield status == null
+                        ? serviceRequestRepository.findByProviderIdOrderByCreatedAtDesc(actor.userId())
+                        : serviceRequestRepository.findByProviderIdAndStatusOrderByCreatedAtDesc(actor.userId(), status);
+            }
+            case ADMIN -> findAllForAdmin(clientId, status);
+            default -> throw new ForbiddenOperationException("No tienes permiso para consultar solicitudes.");
+        };
         return requests.stream().map(requestMapper::toResponse).toList();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public RequestResponseDTO findById(UUID id) {
-        return requestMapper.toResponse(getOrThrow(id));
+    public RequestResponseDTO findById(Long id, CurrentActor actor) {
+        ServiceRequest request = getOrThrow(id);
+        if (!isParticipant(request, actor)) {
+            throw new ForbiddenOperationException("No tienes permiso para consultar esta solicitud.");
+        }
+        return requestMapper.toResponse(request);
     }
 
     @Override
     @Transactional
-    public RequestResponseDTO update(UUID id, UpdateRequestDTO dto) {
+    public RequestResponseDTO update(Long id, UpdateRequestDTO dto, CurrentActor actor) {
         ServiceRequest request = getOrThrow(id);
+        requireOwner(request, actor);
 
         // RF3.3: solo antes de que sea aceptada
         if (!request.getStatus().isEditable()) {
             throw new BusinessRuleException("REQUEST_NOT_EDITABLE",
                     "La solicitud ya no se puede modificar porque está en estado " + request.getStatus() + ".");
         }
-        validateLocation(request.getMode(), dto.getAddress(), dto.getLatitude(), dto.getLongitude());
+        validateLocation(request.getMode(), dto.getAddress(), dto.getLatitude(), dto.getLongitude(), dto.getZoneId());
 
         requestMapper.applyUpdate(request, dto);
+        ServiceTypeInfo serviceType = catalogClient.findServiceType(request.getServiceTypeId())
+                .orElseThrow(() -> new InvalidRequestDataException("serviceTypeId", "El subservicio no existe."));
+        policies.forEach(policy -> policy.validate(request, serviceType));
         return requestMapper.toResponse(serviceRequestRepository.save(request));
     }
 
     @Override
     @Transactional
-    public RequestResponseDTO cancel(UUID id, CancelRequestDTO dto) {
+    public RequestResponseDTO cancel(Long id, CancelRequestDTO dto, CurrentActor actor) {
         ServiceRequest request = getOrThrow(id);
-
-        // RF3.4: solo antes de que el servicio esté en curso
-        if (!request.getStatus().isCancellable()) {
-            throw new BusinessRuleException("REQUEST_NOT_CANCELLABLE",
-                    "La solicitud ya no se puede cancelar porque está en estado " + request.getStatus() + ".");
+        if (!actor.is(ActorRole.SERVICE) && !isParticipant(request, actor)) {
+            throw new ForbiddenOperationException("No tienes permiso para cancelar esta solicitud.");
         }
+
+        // RF3.4: el cliente y el profesional solo antes de que el servicio esté en curso; el administrador y el sistema siempre
+        transitionPolicy.check(request.getStatus(), RequestStatus.CANCELLED, actor.role());
 
         request.setStatus(RequestStatus.CANCELLED);
         request.setCancellationReason(dto.getReason().trim());
-        request.setCancelledAt(LocalDateTime.now(ZoneOffset.UTC));
+        request.setCancelledAt(Instant.now(clock));
 
         ServiceRequest saved = serviceRequestRepository.save(request);
         notificationClient.notifyStatusChanged(saved);
         return requestMapper.toResponse(saved);
     }
 
-    private ServiceRequest getOrThrow(UUID id) {
+    private List<ServiceRequest> findAllForAdmin(Long clientId, RequestStatus status) {
+        if (clientId != null && status != null) {
+            return serviceRequestRepository.findByClientIdAndStatusOrderByCreatedAtDesc(clientId, status);
+        }
+        if (clientId != null) {
+            return serviceRequestRepository.findByClientIdOrderByCreatedAtDesc(clientId);
+        }
+        if (status != null) {
+            return serviceRequestRepository.findByStatusOrderByCreatedAtDesc(status);
+        }
+        return serviceRequestRepository.findAllByOrderByCreatedAtDesc();
+    }
+
+    private void requireRole(CurrentActor actor, ActorRole role) {
+        if (!actor.is(role)) {
+            throw new ForbiddenOperationException("Tu rol no tiene permiso para realizar esta operación.");
+        }
+    }
+
+    /** El cliente dueño de la solicitud; ni el administrador ni el profesional editan a nombre del cliente. */
+    private void requireOwner(ServiceRequest request, CurrentActor actor) {
+        requireRole(actor, ActorRole.CLIENT);
+        if (!request.getClientId().equals(actor.userId())) {
+            throw new ForbiddenOperationException("La solicitud no te pertenece.");
+        }
+    }
+
+    /** Dueño, profesional asignado o administrador. */
+    private boolean isParticipant(ServiceRequest request, CurrentActor actor) {
+        return switch (actor.role()) {
+            case ADMIN -> true;
+            case CLIENT -> request.getClientId().equals(actor.userId());
+            case PROVIDER -> actor.userId().equals(request.getProviderId());
+            default -> false;
+        };
+    }
+
+    private ServiceRequest getOrThrow(Long id) {
         return serviceRequestRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("La solicitud " + id + " no existe."));
     }
 
     /**
      * RF3.1: una urgencia necesita ubicación puntual (latitud y longitud).
-     * RF3.2: una programada necesita dirección.
+     * RF3.2: una programada necesita dirección y zona.
      * En cualquier modo, latitud y longitud van juntas.
      */
-    private void validateLocation(RequestMode mode, String address, BigDecimal latitude, BigDecimal longitude) {
+    private void validateLocation(RequestMode mode, String address, BigDecimal latitude, BigDecimal longitude,
+                                  Long zoneId) {
         if ((latitude == null) != (longitude == null)) {
             throw new InvalidRequestDataException(latitude == null ? "latitude" : "longitude",
                     "La latitud y la longitud deben enviarse juntas.");
@@ -149,6 +225,9 @@ public class RequestServiceImpl implements RequestService {
         }
         if (mode == RequestMode.SCHEDULED && (address == null || address.isBlank())) {
             throw new InvalidRequestDataException("address", "Una solicitud programada necesita la dirección.");
+        }
+        if (mode == RequestMode.SCHEDULED && zoneId == null) {
+            throw new InvalidRequestDataException("zoneId", "Una solicitud programada necesita la zona.");
         }
     }
 }

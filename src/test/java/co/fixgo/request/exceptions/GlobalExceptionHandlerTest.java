@@ -11,11 +11,15 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -63,6 +67,20 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void returns400WithTheCodeAndMessageOfTheRuleWhenTheDataIsInvalidByContext() throws Exception {
+        mockMvc.perform(get("/test/vehicle-data"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VEHICLE_DATA_REQUIRED"))
+                .andExpect(jsonPath("$.error.message").value("Falta la placa."))
+                .andExpect(jsonPath("$.error.details.vehiclePlate").value("La placa es obligatoria."));
+        mockMvc.perform(get("/test/invalid-field"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.error.message").value("Los datos enviados son inválidos."))
+                .andExpect(jsonPath("$.error.details.zoneId").value("La zona es obligatoria."));
+    }
+
+    @Test
     void returns400WhenJsonIsMalformed() throws Exception {
         mockMvc.perform(post("/test/body").contentType(MediaType.APPLICATION_JSON).content("{description"))
                 .andExpect(status().isBadRequest())
@@ -83,6 +101,33 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(get("/test/conflict"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code").value("QUOTE_ALREADY_ACCEPTED"));
+    }
+
+    @Test
+    void returns401WhenThereIsNoValidAuthentication() throws Exception {
+        mockMvc.perform(get("/test/unauthorized"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void returns403WhenTheAccountHasNoPermission() throws Exception {
+        mockMvc.perform(get("/test/forbidden"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.error.message").value("La solicitud no te pertenece."));
+        mockMvc.perform(get("/test/access-denied"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void returns409WhenTheDatabaseRejectsTheOperation() throws Exception {
+        mockMvc.perform(get("/test/integrity"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("DATA_INTEGRITY_VIOLATION"));
     }
 
     @Test
@@ -134,6 +179,37 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/conflict")
         ResponseEntity<ApiResponse<Void>> conflict() {
             throw new BusinessRuleException("QUOTE_ALREADY_ACCEPTED", "La solicitud ya tiene una cotización aceptada.");
+        }
+
+        @GetMapping("/test/vehicle-data")
+        ResponseEntity<ApiResponse<Void>> vehicleData() {
+            throw new InvalidRequestDataException("VEHICLE_DATA_REQUIRED", "Falta la placa.",
+                    Map.of("vehiclePlate", "La placa es obligatoria."));
+        }
+
+        @GetMapping("/test/invalid-field")
+        ResponseEntity<ApiResponse<Void>> invalidField() {
+            throw new InvalidRequestDataException("zoneId", "La zona es obligatoria.");
+        }
+
+        @GetMapping("/test/unauthorized")
+        ResponseEntity<ApiResponse<Void>> unauthorized() {
+            throw new BadCredentialsException("sin token");
+        }
+
+        @GetMapping("/test/forbidden")
+        ResponseEntity<ApiResponse<Void>> forbidden() {
+            throw new ForbiddenOperationException("La solicitud no te pertenece.");
+        }
+
+        @GetMapping("/test/access-denied")
+        ResponseEntity<ApiResponse<Void>> accessDenied() {
+            throw new AccessDeniedException("denegado");
+        }
+
+        @GetMapping("/test/integrity")
+        ResponseEntity<ApiResponse<Void>> integrity() {
+            throw new DataIntegrityViolationException("uk_q_one_accepted");
         }
 
         @GetMapping("/test/unexpected")
