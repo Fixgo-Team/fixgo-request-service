@@ -26,6 +26,7 @@ import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.models.ServiceRequest;
 import co.fixgo.request.policies.RequestTransitionPolicy;
 import co.fixgo.request.policies.VehicleDataPolicy;
+import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ApiSecurityErrorHandler;
@@ -79,6 +80,9 @@ class RequestControllerTest {
 
     @MockitoBean
     private ProviderDirectory providerDirectory;
+
+    @MockitoBean
+    private QuoteRepository quoteRepository;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
@@ -283,6 +287,33 @@ class RequestControllerTest {
         mockMvc.perform(get("/actuator/metrics").with(user(1L, "ADMIN"))).andExpect(status().isNotFound());
     }
 
+    @Test
+    void assignedProviderAdvancesTheStatusAndOthersCannot() throws Exception {
+        ServiceRequest accepted = stored(10L, 55L, 77L);
+        accepted.setStatus(RequestStatus.ACCEPTED);
+
+        mockMvc.perform(patch("/api/v1/requests/10/status").with(user(78L, "PROVIDER"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ON_THE_WAY\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch("/api/v1/requests/10/status").with(user(77L, "PROVIDER"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ON_THE_WAY\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ON_THE_WAY"));
+        mockMvc.perform(patch("/api/v1/requests/10/status").with(user(77L, "PROVIDER"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"COMPLETED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("INVALID_STATUS_TRANSITION"));
+    }
+
+    @Test
+    void statusChangeWithoutTargetIsRejected() throws Exception {
+        stored(10L, 55L, 77L);
+
+        mockMvc.perform(patch("/api/v1/requests/10/status").with(user(77L, "PROVIDER"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+    }
     private JwtRequestPostProcessor user(Long userId, String role) {
         return jwt().jwt(token -> token.claim("userId", userId).claim("role", role))
                 .authorities(new SimpleGrantedAuthority("ROLE_" + role));
