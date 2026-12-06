@@ -9,10 +9,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import co.fixgo.request.clients.CatalogClient;
+import co.fixgo.request.clients.DispatchClient;
 import co.fixgo.request.clients.NotificationClient;
+import co.fixgo.request.clients.ProviderDirectory;
 import co.fixgo.request.clients.ServiceTypeInfo;
 import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
+import co.fixgo.request.dto.DateSlotDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
 import co.fixgo.request.exceptions.BusinessRuleException;
@@ -25,11 +28,13 @@ import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.models.ServiceRequest;
 import co.fixgo.request.policies.RequestTransitionPolicy;
 import co.fixgo.request.policies.VehicleDataPolicy;
+import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -67,7 +72,8 @@ class RequestServiceImplTest {
         repository = mock(ServiceRequestRepository.class);
         catalogClient = mock(CatalogClient.class);
         notificationClient = mock(NotificationClient.class);
-        service = new RequestServiceImpl(repository, new RequestMapper(), catalogClient, notificationClient,
+        service = new RequestServiceImpl(repository, mock(RequestDateSlotRepository.class), new RequestMapper(),
+                catalogClient, notificationClient, mock(DispatchClient.class), mock(ProviderDirectory.class),
                 new RequestTransitionPolicy(), List.of(new VehicleDataPolicy()), Clock.fixed(NOW, ZoneOffset.UTC));
 
         when(catalogClient.findServiceType(serviceTypeId)).thenReturn(Optional.of(serviceType(true, true)));
@@ -504,7 +510,13 @@ class RequestServiceImplTest {
         dto.setZoneId(3L);
         dto.setDescription("Revisar la nevera, no enfría");
         dto.setAddress("Calle 10 # 5-20, Neiva");
+        dto.setDateSlots(List.of(slot(Duration.ofDays(1), Duration.ofHours(3))));
         return dto;
+    }
+
+    private DateSlotDTO slot(Duration fromNow, Duration length) {
+        Instant start = NOW.plus(fromNow);
+        return new DateSlotDTO(start, start.plus(length));
     }
 
     private ServiceRequest existing(RequestStatus status) {
