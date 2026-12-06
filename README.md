@@ -70,6 +70,44 @@ Sin token o con token inválido responde `401 UNAUTHORIZED`; con token válido p
 | `POST` | `/api/v1/requests` | RF3.1, RF3.2 (programada: dirección y `zoneId` obligatorios) | 201 + cabecera `Location` |
 | `PUT` | `/api/v1/requests/{id}` | RF3.3 (solo `PENDING` u `OPEN`) | 200 |
 | `PATCH` | `/api/v1/requests/{id}/cancel` | RF3.4, RN-08 (borrado lógico) | 200 |
+| `PATCH` | `/api/v1/requests/{id}/status` | RF4.2, tabla 26 (ver «Cambio de estado») | 200 |
+
+### Cambio de estado
+
+`PATCH /api/v1/requests/{id}/status` con `{"status": "...", "providerId": ...}`:
+
+| Cambio | Quién | Nota |
+|---|---|---|
+| `PENDING` → `ACCEPTED` | El profesional que acepta la urgencia, o el sistema (`SERVICE`, dispatch) con `providerId` | RF3.5: el profesional queda asignado |
+| `ACCEPTED` → `ON_THE_WAY` → `IN_PROGRESS` | Solo el profesional asignado, paso a paso | RF4.2 |
+| `IN_PROGRESS` → `COMPLETED` | Solo el sistema (technical-execution, al registrar el informe) | RN-05 |
+| `OPEN` → `EXPIRED` | Solo el sistema (temporizador de 7 días) | RF3.9 |
+
+No se usa para cancelar (`409 USE_CANCEL_ENDPOINT`), ni para aceptar una programada (`409 USE_QUOTE_ACCEPTANCE`: se acepta una cotización). Convertir una urgencia en programada (RF3.6) todavía no está disponible (`409 CONVERSION_NOT_AVAILABLE`).
+
+## Endpoints de cotizaciones
+
+| Método | Ruta | Requisito | Quién | Respuesta OK |
+|---|---|---|---|---|
+| `POST` | `/api/v1/requests/{id}/quotes` | RF3.7 | `PROVIDER` (una por solicitud) | 201 + `Location` |
+| `GET` | `/api/v1/requests/{id}/quotes` | RF3.8 | Cliente dueño y `ADMIN` ven todas; cada profesional, solo la suya | 200 |
+| `POST` | `/api/v1/requests/{id}/quotes/{quoteId}/accept` | RF3.8, RN-04 | Cliente dueño | 200 (la solicitud) |
+
+Reglas: solo se cotiza una **programada** en `OPEN`; la fecha propuesta va **dentro de una franja** del cliente; la validez es futura y de **máximo 7 días**. Al aceptar, las demás cotizaciones abiertas pasan a `REJECTED`, la solicitud pasa a `ACCEPTED` con el profesional asignado y el precio como `agreedValue` (RN-09). Al **editar** una programada sus cotizaciones abiertas pasan a `OUTDATED` (RF3.3) y al **cancelarla**, a `REJECTED`.
+
+La base de datos respalda las reglas (BD-05, migración `V4`): `UNIQUE (request_id, provider_id)` y una columna generada con `UNIQUE` que permite **una sola cotización aceptada por solicitud** (RN-04).
+
+Ejemplo (`POST`, como profesional):
+
+```json
+{
+  "dateSlotId": 20,
+  "price": 120000.00,
+  "proposedDate": "2026-12-10T14:00:00Z",
+  "durationMinutes": 90,
+  "validUntil": "2026-12-12T23:59:00Z"
+}
+```
 
 ### Estados y cancelación
 
@@ -176,6 +214,8 @@ Error de validación (`400 Bad Request`):
 | 405 | `METHOD_NOT_ALLOWED` | Método HTTP no permitido en la ruta |
 | 409 | `BUSINESS_RULE_VIOLATION` o el código de la regla (ej. `QUOTE_ALREADY_ACCEPTED`) | Se incumple una regla de negocio o una transición de estado |
 | 409 | `INVALID_STATUS_TRANSITION` / `REQUEST_NOT_CANCELLABLE` | La tabla de estados no permite el cambio, o el actor ya no puede cancelar en ese estado |
+| 409 | `QUOTE_ALREADY_SENT` / `QUOTE_NOT_OPEN` / `QUOTE_EXPIRED` / `REQUEST_NOT_QUOTABLE` | Reglas de las cotizaciones (RF3.7, RF3.8) |
+| 503 | `DEPENDENCY_UNAVAILABLE` | Un servicio del que depende la operación (por ejemplo dispatch) no respondió a tiempo (RNF-12) |
 | 409 | `DATA_INTEGRITY_VIOLATION` | La base de datos rechazó la operación por una restricción (BD-05) |
 | 500 | `INTERNAL_ERROR` | Error inesperado (el detalle solo queda en el log, nunca el stack trace) |
 
