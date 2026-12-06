@@ -14,7 +14,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import co.fixgo.request.clients.CatalogClient;
+import co.fixgo.request.clients.DispatchClient;
 import co.fixgo.request.clients.NotificationClient;
+import co.fixgo.request.clients.ProviderDirectory;
 import co.fixgo.request.clients.ServiceTypeInfo;
 import co.fixgo.request.config.ClockConfig;
 import co.fixgo.request.config.SecurityConfig;
@@ -24,6 +26,7 @@ import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.models.ServiceRequest;
 import co.fixgo.request.policies.RequestTransitionPolicy;
 import co.fixgo.request.policies.VehicleDataPolicy;
+import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ApiSecurityErrorHandler;
 import co.fixgo.request.security.JwtCurrentActorProvider;
@@ -67,6 +70,15 @@ class RequestControllerTest {
 
     @MockitoBean
     private NotificationClient notificationClient;
+
+    @MockitoBean
+    private RequestDateSlotRepository slotRepository;
+
+    @MockitoBean
+    private DispatchClient dispatchClient;
+
+    @MockitoBean
+    private ProviderDirectory providerDirectory;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
