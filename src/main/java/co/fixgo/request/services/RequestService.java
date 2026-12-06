@@ -1,6 +1,7 @@
 package co.fixgo.request.services;
 
 import co.fixgo.request.dto.CancelRequestDTO;
+import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
@@ -31,4 +32,10 @@ public interface RequestService {
 
     /** RF3.4 y RN-08: cancela con motivo; nunca se borra físicamente. */
     RequestResponseDTO cancel(Long id, CancelRequestDTO dto, CurrentActor actor);
+
+    /**
+     * RF4.2 y tabla 26: avanza el estado. El profesional acepta una urgencia o el sistema la asigna (PENDING a ACCEPTED),
+     * el profesional asignado avanza (ACCEPTED a ON_THE_WAY a IN_PROGRESS) y el sistema completa (RN-05) o expira (RF3.9).
+     */
+    RequestResponseDTO changeStatus(Long id, ChangeStatusDTO dto, CurrentActor actor);
 }

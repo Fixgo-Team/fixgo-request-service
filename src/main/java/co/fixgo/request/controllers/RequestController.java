@@ -2,6 +2,7 @@ package co.fixgo.request.controllers;
 
 import co.fixgo.request.dto.ApiResponse;
 import co.fixgo.request.dto.CancelRequestDTO;
+import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
@@ -81,5 +82,16 @@ public class RequestController {
     public ResponseEntity<ApiResponse<RequestResponseDTO>> cancel(@PathVariable Long id,
                                                                   @Valid @RequestBody CancelRequestDTO dto) {
         return ResponseEntity.ok(new ApiResponse<>(requestService.cancel(id, dto, actorProvider.current())));
+    }
+
+    @PatchMapping("/{id}/status")
+    @Operation(summary = "Cambiar el estado de una solicitud",
+            description = "RF4.2 y tabla 26. PENDING a ACCEPTED: el profesional acepta la urgencia o el sistema (SERVICE) "
+                    + "la asigna con providerId. ACCEPTED a ON_THE_WAY a IN_PROGRESS: solo el profesional asignado. "
+                    + "IN_PROGRESS a COMPLETED (RN-05) y OPEN a EXPIRED (RF3.9): solo el sistema. "
+                    + "Para cancelar usa /cancel; una programada se acepta aceptando una cotización.")
+    public ResponseEntity<ApiResponse<RequestResponseDTO>> changeStatus(@PathVariable Long id,
+                                                                        @Valid @RequestBody ChangeStatusDTO dto) {
+        return ResponseEntity.ok(new ApiResponse<>(requestService.changeStatus(id, dto, actorProvider.current())));
     }
 }
