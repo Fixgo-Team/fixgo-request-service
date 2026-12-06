@@ -76,7 +76,7 @@ public class RequestResponseDTO {
         this.dateSlots = dateSlots;
     }
 
-
+    public Long getZoneId() {
         return zoneId;
     }
 

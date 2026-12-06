@@ -28,8 +28,7 @@ public class CreateRequestDTO {
     private Long zoneId;
 
     // RF3.2: franjas que ofrece el cliente; en programada se exige al menos una futura (se valida en el servicio)
-    @Valid
-    private List<DateSlotDTO> dateSlots;
+    private List<@Valid DateSlotDTO> dateSlots;
 
     @NotBlank(message = "La descripción es obligatoria.")
     @Size(max = 1000, message = "La descripción admite máximo 1000 caracteres.")
@@ -84,7 +83,7 @@ public class CreateRequestDTO {
         this.dateSlots = dateSlots;
     }
 
-
+    public Long getZoneId() {
         return zoneId;
     }
 

@@ -22,8 +22,7 @@ public class UpdateRequestDTO {
     private Long zoneId;
 
     // Reemplaza las franjas anteriores; obligatorias en una solicitud programada
-    @Valid
-    private List<DateSlotDTO> dateSlots;
+    private List<@Valid DateSlotDTO> dateSlots;
 
     @Size(max = 255, message = "La dirección admite máximo 255 caracteres.")
     private String address;
@@ -65,7 +64,7 @@ public class UpdateRequestDTO {
         this.dateSlots = dateSlots;
     }
 
-
+    public Long getZoneId() {
         return zoneId;
     }
 
