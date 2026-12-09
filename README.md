@@ -71,6 +71,7 @@ Sin token o con token inválido responde `401 UNAUTHORIZED`; con token válido p
 | `PUT` | `/api/v1/requests/{id}` | RF3.3 (solo `PENDING` u `OPEN`) | 200 |
 | `PATCH` | `/api/v1/requests/{id}/cancel` | RF3.4, RN-08 (borrado lógico) | 200 |
 | `PATCH` | `/api/v1/requests/{id}/status` | RF4.2, tabla 26 (ver «Cambio de estado») | 200 |
+| `POST` | `/api/v1/requests/{id}/unanswered` | RF3.6. Solo `SERVICE` (dispatch): nadie aceptó la urgencia; se avisa al cliente y sigue `PENDING`. 409 si ya no espera profesional | 200 |
 
 ### Cambio de estado
 
@@ -144,6 +145,18 @@ Ejemplo para probar en Swagger (`POST`, solicitud urgente; el cliente se toma de
 Los identificadores son numéricos (`BIGINT`, BD-02). En una solicitud urgente, `agreedValue` guarda el precio de referencia del subservicio al crearla (RN-09).
 
 > Mientras `catalog-provider-service` y `notification-service` publican su API, se usan `FakeCatalogClient` y `FakeNotificationClient` (paquete `clients`). Se reemplazan sin tocar el servicio ni el controlador.
+
+### Conexión con dispatch-matchmaking
+
+`DispatchRestClient` llama a dispatch para emparejar cada urgencia nueva (`POST /api/v1/matchings`) y para retirar sus ofertas al cancelarla (`POST /api/v1/matchings/{id}/withdraw`). Dispatch, a su vez, llama a este servicio para asignar al profesional (`PATCH .../status`) y para avisar una urgencia sin respuesta (`POST .../unanswered`).
+
+| Variable | Para qué | Si falta |
+|---|---|---|
+| `DISPATCH_BASE_URL` | Dirección de dispatch, por ejemplo `http://dispatch-service:8087` | Se usa `FakeDispatchClient`, que solo escribe en el log |
+| `SERVICE_TOKEN` | JWT con rol `SERVICE` que se envía como `Authorization: Bearer` | Las llamadas van sin token |
+| `CLIENTS_TIMEOUT` | Tiempo máximo por llamada | `2s` (RNF-12) |
+
+Si dispatch no responde a tiempo o responde con error, la operación no se guarda y la API responde `503 DEPENDENCY_UNAVAILABLE`. `SERVICE_TOKEN` es provisional hasta que se defina la autenticación entre servicios (Q-016).
 
 ## Endpoints de soporte
 

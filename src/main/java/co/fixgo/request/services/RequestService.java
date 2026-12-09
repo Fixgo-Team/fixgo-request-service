@@ -38,4 +38,10 @@ public interface RequestService {
      * el profesional asignado avanza (ACCEPTED a ON_THE_WAY a IN_PROGRESS) y el sistema completa (RN-05) o expira (RF3.9).
      */
     RequestResponseDTO changeStatus(Long id, ChangeStatusDTO dto, CurrentActor actor);
+
+    /**
+     * RF3.6: dispatch avisa que nadie aceptó la urgencia a tiempo o que no hubo candidatos. Se avisa al cliente
+     * para que la convierta a programada o la cancele; la urgencia sigue PENDING y la oferta sigue abierta.
+     */
+    RequestResponseDTO markUnanswered(Long id, CurrentActor actor);
 }

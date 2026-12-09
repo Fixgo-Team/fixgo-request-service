@@ -260,6 +260,20 @@ public class RequestServiceImpl implements RequestService {
         return toResponse(saved);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public RequestResponseDTO markUnanswered(Long id, CurrentActor actor) {
+        requireRole(actor, ActorRole.SERVICE);
+        ServiceRequest request = getOrThrow(id);
+        if (request.getMode() != RequestMode.URGENT || request.getStatus() != RequestStatus.PENDING) {
+            // Cancelada, convertida o ya asignada: el aviso ya no aplica
+            throw new BusinessRuleException("REQUEST_NOT_WAITING",
+                    "La solicitud " + id + " no es una urgencia esperando profesional.");
+        }
+        notificationClient.notifyUrgentUnanswered(request);
+        return toResponse(request);
+    }
+
     private RequestResponseDTO toResponse(ServiceRequest request) {
         return requestMapper.toResponse(request, slotRepository.findByRequestIdOrderByStartsAtAsc(request.getId()));
     }
