@@ -2,6 +2,7 @@ package co.fixgo.request.services;
 
 import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.ChangeStatusDTO;
+import co.fixgo.request.dto.ConvertRequestDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.StatusChangeDTO;
@@ -53,6 +54,12 @@ public interface RequestService {
      */
     List<RequestResponseDTO> findAll(Long clientId, RequestStatus status, Long serviceTypeId,
                                      LocalDate from, LocalDate to, CurrentActor actor);
+
+    /**
+     * RF3.6: el cliente dueño convierte su urgencia sin profesional (PENDING) en programada (OPEN) con dirección,
+     * zona y franjas. Se retiran las ofertas de dispatch y se avisa a los profesionales del subservicio y la zona.
+     */
+    RequestResponseDTO convertToScheduled(Long id, ConvertRequestDTO dto, CurrentActor actor);
 
     /** RF4.6 y RN-08: los cambios de estado de una solicitud, del más antiguo al más reciente. */
     List<StatusChangeDTO> findHistory(Long id, CurrentActor actor);
