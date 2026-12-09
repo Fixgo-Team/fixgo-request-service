@@ -89,6 +89,29 @@ class DispatchRestClientTest {
     }
 
     @Test
+    void trackingStartsWithTheProviderClientAndDestinationAndEnds() {
+        ServiceRequest request = urgent();
+        request.setProviderId(201L);
+        request.setClientId(55L);
+        server.expect(requestTo("http://dispatch:8087/api/v1/trackings"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer token-de-servicio"))
+                .andExpect(jsonPath("$.requestId").value(10))
+                .andExpect(jsonPath("$.providerId").value(201))
+                .andExpect(jsonPath("$.clientId").value(55))
+                .andExpect(jsonPath("$.latitude").value(2.9273))
+                .andRespond(withStatus(HttpStatus.OK));
+        server.expect(requestTo("http://dispatch:8087/api/v1/trackings/10/end"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withNoContent());
+
+        client.startTracking(request);
+        client.endTracking(10L);
+
+        server.verify();
+    }
+
+    @Test
     void aServerErrorIsReportedAsDependencyUnavailable() {
         server.expect(requestTo("http://dispatch:8087/api/v1/matchings")).andRespond(withServerError());
 

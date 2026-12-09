@@ -18,6 +18,16 @@ public class FakeDispatchClient implements DispatchClient {
     }
 
     @Override
+    public void startTracking(ServiceRequest request) {
+        log.info("Dispatch simulado: seguimiento iniciado para la solicitud {}", request.getId());
+    }
+
+    @Override
+    public void endTracking(Long requestId) {
+        log.info("Dispatch simulado: seguimiento terminado para la solicitud {}", requestId);
+    }
+
+    @Override
     public void withdrawOffers(Long requestId) {
         log.info("Dispatch simulado: ofertas retiradas de la solicitud {}", requestId);
     }

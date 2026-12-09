@@ -229,6 +229,9 @@ public class RequestServiceImpl implements RequestService {
 
         ServiceRequest saved = serviceRequestRepository.save(request);
         journal.statusChanged(saved, previous, actor, saved.getCancellationReason());
+        if (previous == RequestStatus.ON_THE_WAY) {
+            tracking(() -> dispatchClient.endTracking(saved.getId()), saved.getId());
+        }
         if (saved.getMode() == RequestMode.URGENT && previous == RequestStatus.PENDING) {
             withdrawOffers(saved.getId());
         }
@@ -276,6 +279,11 @@ public class RequestServiceImpl implements RequestService {
         request.setStatus(target);
         ServiceRequest saved = serviceRequestRepository.save(request);
         journal.statusChanged(saved, from, actor, null);
+        if (target == RequestStatus.ON_THE_WAY) {
+            tracking(() -> dispatchClient.startTracking(saved), saved.getId());
+        } else if (from == RequestStatus.ON_THE_WAY) {
+            tracking(() -> dispatchClient.endTracking(saved.getId()), saved.getId());
+        }
         notificationClient.notifyStatusChanged(saved);
         return toResponse(saved);
     }
@@ -376,6 +384,17 @@ public class RequestServiceImpl implements RequestService {
             }
         } catch (DependencyUnavailableException ex) {
             log.warn("No se pudo avisar a los profesionales de la solicitud {}: {}", request.getId(), ex.getMessage());
+        }
+    }
+
+    /**
+     * RNF-14: si dispatch no responde, el cambio de estado se hace igual; el cliente ve "en camino" sin mapa.
+     */
+    private void tracking(Runnable call, Long requestId) {
+        try {
+            call.run();
+        } catch (DependencyUnavailableException ex) {
+            log.warn("No se pudo actualizar el seguimiento de la solicitud {}: {}", requestId, ex.getMessage());
         }
     }
 

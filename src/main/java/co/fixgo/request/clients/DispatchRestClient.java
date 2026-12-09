@@ -48,6 +48,30 @@ public class DispatchRestClient implements DispatchClient {
                 .toBodilessEntity());
     }
 
+    /** Cuerpo que espera POST /api/v1/trackings (StartTrackingDTO de dispatch). */
+    record StartTracking(Long requestId, Long providerId, Long clientId, BigDecimal latitude, BigDecimal longitude) {
+    }
+
+    @Override
+    public void startTracking(ServiceRequest request) {
+        StartTracking body = new StartTracking(request.getId(), request.getProviderId(), request.getClientId(),
+                request.getLatitude(), request.getLongitude());
+        call("No se pudo iniciar el seguimiento en el servicio de despacho.", () -> restClient.post()
+                .uri("/api/v1/trackings")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    @Override
+    public void endTracking(Long requestId) {
+        call("No se pudo terminar el seguimiento en el servicio de despacho.", () -> restClient.post()
+                .uri("/api/v1/trackings/{requestId}/end", requestId)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
     private static void call(String message, Runnable request) {
         try {
             request.run();

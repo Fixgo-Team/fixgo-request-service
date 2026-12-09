@@ -871,6 +871,43 @@ class RequestServiceImplTest {
                 .extracting("code").isEqualTo("USE_QUOTE_ACCEPTANCE");
     }
 
+    // ---------- RF4.11: seguimiento en dispatch ----------
+
+    @Test
+    void goingOnTheWayStartsTheTrackingAndArrivingEndsIt() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+        accepted.setProviderId(77L);
+
+        service.changeStatus(accepted.getId(), new ChangeStatusDTO(RequestStatus.ON_THE_WAY, null), PROVIDER);
+        verify(dispatchClient).startTracking(accepted);
+
+        service.changeStatus(accepted.getId(), new ChangeStatusDTO(RequestStatus.IN_PROGRESS, null), PROVIDER);
+        verify(dispatchClient).endTracking(accepted.getId());
+    }
+
+    @Test
+    void cancellingOnTheWayEndsTheTrackingEvenIfDispatchIsDown() {
+        ServiceRequest onTheWay = existing(RequestStatus.ON_THE_WAY);
+        onTheWay.setProviderId(77L);
+        doThrow(new DependencyUnavailableException("dispatch-matchmaking", "sin respuesta"))
+                .when(dispatchClient).endTracking(onTheWay.getId());
+
+        assertThat(service.cancel(onTheWay.getId(), new CancelRequestDTO("Ya no lo necesito"), CLIENT).getStatus())
+                .isEqualTo(RequestStatus.CANCELLED);
+        verify(dispatchClient).endTracking(onTheWay.getId());
+    }
+
+    @Test
+    void theStatusChangesEvenIfDispatchCannotStartTheTracking() {
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+        accepted.setProviderId(77L);
+        doThrow(new DependencyUnavailableException("dispatch-matchmaking", "sin respuesta"))
+                .when(dispatchClient).startTracking(accepted);
+
+        assertThat(service.changeStatus(accepted.getId(), new ChangeStatusDTO(RequestStatus.ON_THE_WAY, null), PROVIDER)
+                .getStatus()).isEqualTo(RequestStatus.ON_THE_WAY);
+    }
+
     @Test
     void theStatusEndpointPointsToTheConversionEndpoint() {
         ServiceRequest pending = existing(RequestStatus.PENDING);
