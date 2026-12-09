@@ -15,6 +15,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import co.fixgo.request.config.ClientsConfigAccess;
 import co.fixgo.request.config.ClientsProperties;
 import co.fixgo.request.exceptions.DependencyUnavailableException;
+import co.fixgo.request.exceptions.ZoneNotResolvedException;
 import co.fixgo.request.models.RequestMode;
 import co.fixgo.request.models.ServiceRequest;
 import java.math.BigDecimal;
@@ -104,6 +105,22 @@ class DispatchRestClientTest {
         assertThatThrownBy(() -> client.withdrawOffers(10L))
                 .isInstanceOf(DependencyUnavailableException.class)
                 .hasMessageContaining("HTTP 403");
+    }
+
+    @Test
+    void anUnresolvedZoneAsksTheClientForIt() {
+        server.expect(requestTo("http://dispatch:8087/api/v1/matchings"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"success\":false,\"error\":{\"code\":\"ZONE_NOT_RESOLVED\",\"message\":\"x\"}}"));
+        server.expect(requestTo("http://dispatch:8087/api/v1/matchings"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"success\":false,\"error\":{\"code\":\"VALIDATION_ERROR\",\"message\":\"x\"}}"));
+
+        assertThatThrownBy(() -> client.requestMatching(urgent()))
+                .isInstanceOfSatisfying(ZoneNotResolvedException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("ZONE_NOT_RESOLVED"));
+        // Otro 400 es un error de contrato entre servicios: se informa como dependencia no disponible
+        assertThatThrownBy(() -> client.requestMatching(urgent())).isInstanceOf(DependencyUnavailableException.class);
     }
 
     @Test

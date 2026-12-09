@@ -1,6 +1,7 @@
 package co.fixgo.request.clients;
 
 import co.fixgo.request.exceptions.DependencyUnavailableException;
+import co.fixgo.request.exceptions.ZoneNotResolvedException;
 import co.fixgo.request.models.ServiceRequest;
 import java.math.BigDecimal;
 import org.springframework.http.MediaType;
@@ -51,6 +52,11 @@ public class DispatchRestClient implements DispatchClient {
         try {
             request.run();
         } catch (RestClientResponseException ex) {
+            // RF2.9 y RNF-14: dispatch no pudo ubicar la zona del punto; la app le pide al cliente municipio y barrio
+            if (ex.getStatusCode().value() == 400
+                    && ex.getResponseBodyAsString().contains("\"" + ZoneNotResolvedException.CODE + "\"")) {
+                throw new ZoneNotResolvedException();
+            }
             throw new DependencyUnavailableException(NAME,
                     message + " Respondió HTTP " + ex.getStatusCode().value() + ".", ex);
         } catch (RestClientException ex) {
