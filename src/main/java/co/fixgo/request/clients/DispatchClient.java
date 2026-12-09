@@ -23,4 +23,18 @@ public interface DispatchClient {
      * @throws co.fixgo.request.exceptions.DependencyUnavailableException si no responde a tiempo
      */
     void withdrawOffers(Long requestId);
+
+    /**
+     * RF4.11: la solicitud pasó a en camino; dispatch empieza a mostrarle al cliente la posición del profesional.
+     *
+     * @throws co.fixgo.request.exceptions.DependencyUnavailableException si no responde a tiempo
+     */
+    void startTracking(ServiceRequest request);
+
+    /**
+     * RF4.11: la solicitud dejó de ir en camino (llegó o se canceló); dispatch termina el seguimiento.
+     *
+     * @throws co.fixgo.request.exceptions.DependencyUnavailableException si no responde a tiempo
+     */
+    void endTracking(Long requestId);
 }
