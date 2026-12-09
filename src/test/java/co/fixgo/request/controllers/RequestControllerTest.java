@@ -311,6 +311,25 @@ class RequestControllerTest {
     }
 
     @Test
+    void theOwnerConvertsAnUrgencyThroughTheApi() throws Exception {
+        stored(10L, 55L, null);
+        String body = "{\"address\":\"Calle 8 # 5-30\",\"zoneId\":3,\"dateSlots\":[{\"startsAt\":\""
+                + java.time.Instant.now().plus(java.time.Duration.ofDays(1)) + "\",\"endsAt\":\""
+                + java.time.Instant.now().plus(java.time.Duration.ofDays(1)).plus(java.time.Duration.ofHours(3)) + "\"}]}";
+
+        mockMvc.perform(patch("/api/v1/requests/10/convert").with(user(55L, "CLIENT"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.mode").value("SCHEDULED"))
+                .andExpect(jsonPath("$.data.status").value("OPEN"));
+        mockMvc.perform(patch("/api/v1/requests/10/convert").with(user(55L, "CLIENT"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"zoneId\":3,\"dateSlots\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.address").exists())
+                .andExpect(jsonPath("$.error.details.dateSlots").exists());
+    }
+
+    @Test
     void theListRejectsAnInvertedDateRange() throws Exception {
         mockMvc.perform(get("/api/v1/requests").param("from", "2026-11-09").param("to", "2026-11-01")
                         .with(user(55L, "CLIENT")))

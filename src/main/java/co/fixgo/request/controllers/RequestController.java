@@ -3,6 +3,7 @@ package co.fixgo.request.controllers;
 import co.fixgo.request.dto.ApiResponse;
 import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.ChangeStatusDTO;
+import co.fixgo.request.dto.ConvertRequestDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
 import co.fixgo.request.dto.StatusChangeDTO;
@@ -100,6 +101,15 @@ public class RequestController {
     public ResponseEntity<ApiResponse<RequestResponseDTO>> changeStatus(@PathVariable Long id,
                                                                         @Valid @RequestBody ChangeStatusDTO dto) {
         return ResponseEntity.ok(new ApiResponse<>(requestService.changeStatus(id, dto, actorProvider.current())));
+    }
+
+    @PatchMapping("/{id}/convert")
+    @Operation(summary = "Convertir una urgencia en programada",
+            description = "RF3.6. Solo el cliente dueño y solo si la urgencia sigue PENDING. Pasa a OPEN con dirección, "
+                    + "zona y franjas; se retiran las ofertas de dispatch y se avisa a los profesionales.")
+    public ResponseEntity<ApiResponse<RequestResponseDTO>> convert(@PathVariable Long id,
+                                                                   @Valid @RequestBody ConvertRequestDTO dto) {
+        return ResponseEntity.ok(new ApiResponse<>(requestService.convertToScheduled(id, dto, actorProvider.current())));
     }
 
     @GetMapping("/{id}/history")

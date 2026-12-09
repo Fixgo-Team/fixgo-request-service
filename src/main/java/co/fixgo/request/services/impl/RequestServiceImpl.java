@@ -7,6 +7,7 @@ import co.fixgo.request.clients.ProviderDirectory;
 import co.fixgo.request.clients.ServiceTypeInfo;
 import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.ChangeStatusDTO;
+import co.fixgo.request.dto.ConvertRequestDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.DateSlotDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
@@ -254,8 +255,9 @@ public class RequestServiceImpl implements RequestService {
                     "Una solicitud programada se acepta aceptando una de sus cotizaciones.");
         }
         if (from == RequestStatus.PENDING && target == RequestStatus.OPEN) {
-            throw new BusinessRuleException("CONVERSION_NOT_AVAILABLE",
-                    "Convertir una urgencia en programada (RF3.6) todavía no está disponible.");
+            throw new BusinessRuleException("USE_CONVERT_ENDPOINT",
+                    "Para convertir una urgencia en programada usa PATCH /api/v1/requests/{id}/convert con dirección, "
+                            + "zona y franjas.");
         }
         transitionPolicy.check(from, target, actor.role());
 
@@ -306,6 +308,35 @@ public class RequestServiceImpl implements RequestService {
                 .filter(r -> start == null || !r.getCreatedAt().isBefore(start))
                 .filter(r -> end == null || r.getCreatedAt().isBefore(end))
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public RequestResponseDTO convertToScheduled(Long id, ConvertRequestDTO dto, CurrentActor actor) {
+        ServiceRequest request = getOrThrow(id);
+        requireOwner(request, actor);
+        if (request.getMode() != RequestMode.URGENT || request.getStatus() != RequestStatus.PENDING) {
+            throw new BusinessRuleException("REQUEST_NOT_CONVERTIBLE",
+                    "Solo se convierte una urgencia que todavía espera profesional.");
+        }
+        transitionPolicy.check(RequestStatus.PENDING, RequestStatus.OPEN, actor.role());
+        validateLocation(RequestMode.SCHEDULED, dto.address(), request.getLatitude(), request.getLongitude(), dto.zoneId());
+        validateSlots(dto.dateSlots());
+
+        request.setMode(RequestMode.SCHEDULED);
+        request.setStatus(RequestStatus.OPEN);
+        request.setAddress(dto.address().trim());
+        request.setZoneId(dto.zoneId());
+        // RF3.8: en una programada el valor acordado sale de la cotización aceptada
+        request.setAgreedValue(null);
+        ServiceRequest saved = serviceRequestRepository.save(request);
+        slotRepository.saveAll(requestMapper.toSlots(saved.getId(), dto.dateSlots()));
+        journal.statusChanged(saved, RequestStatus.PENDING, actor, "Convertida de urgente a programada (RF3.6).");
+
+        withdrawOffers(saved.getId());
+        notifyCandidateProviders(saved);
+        notificationClient.notifyStatusChanged(saved);
+        return toResponse(saved);
     }
 
     @Override

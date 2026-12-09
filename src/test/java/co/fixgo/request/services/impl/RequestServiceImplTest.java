@@ -17,6 +17,7 @@ import co.fixgo.request.clients.ProviderDirectory;
 import co.fixgo.request.clients.ServiceTypeInfo;
 import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.ChangeStatusDTO;
+import co.fixgo.request.dto.ConvertRequestDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.DateSlotDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
@@ -871,13 +872,71 @@ class RequestServiceImplTest {
     }
 
     @Test
-    void convertingAnUrgentRequestIsNotAvailableYet() {
+    void theStatusEndpointPointsToTheConversionEndpoint() {
         ServiceRequest pending = existing(RequestStatus.PENDING);
 
         assertThatThrownBy(() -> service.changeStatus(pending.getId(),
                 new ChangeStatusDTO(RequestStatus.OPEN, null), CLIENT))
                 .isInstanceOf(BusinessRuleException.class)
-                .extracting("code").isEqualTo("CONVERSION_NOT_AVAILABLE");
+                .extracting("code").isEqualTo("USE_CONVERT_ENDPOINT");
+    }
+
+    // ---------- RF3.6: conversión a programada ----------
+
+    private ConvertRequestDTO conversion() {
+        return new ConvertRequestDTO("  Calle 8 # 5-30, Centro ", 3L, List.of(slot(Duration.ofDays(1), Duration.ofHours(3))));
+    }
+
+    @Test
+    void theOwnerConvertsAnUnansweredUrgency() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+        pending.setAgreedValue(new BigDecimal("85000"));
+        when(providerDirectory.findProvidersFor(serviceTypeId, 3L)).thenReturn(List.of(201L, 202L));
+
+        RequestResponseDTO result = service.convertToScheduled(pending.getId(), conversion(), CLIENT);
+
+        assertThat(result.getMode()).isEqualTo(RequestMode.SCHEDULED);
+        assertThat(result.getStatus()).isEqualTo(RequestStatus.OPEN);
+        assertThat(result.getAddress()).isEqualTo("Calle 8 # 5-30, Centro");
+        assertThat(result.getZoneId()).isEqualTo(3L);
+        assertThat(result.getAgreedValue()).isNull();
+        verify(slotRepository).saveAll(anyList());
+        verify(dispatchClient).withdrawOffers(pending.getId());
+        verify(notificationClient).notifyProviders(pending, List.of(201L, 202L));
+        verify(journal).statusChanged(pending, RequestStatus.PENDING, CLIENT, "Convertida de urgente a programada (RF3.6).");
+    }
+
+    @Test
+    void theConversionStillWorksIfDispatchIsDown() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+        doThrow(new DependencyUnavailableException("dispatch-matchmaking", "sin respuesta"))
+                .when(dispatchClient).withdrawOffers(pending.getId());
+
+        assertThat(service.convertToScheduled(pending.getId(), conversion(), CLIENT).getStatus())
+                .isEqualTo(RequestStatus.OPEN);
+    }
+
+    @Test
+    void onlyTheOwnerConvertsAndOnlyAWaitingUrgency() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+        ServiceRequest accepted = existing(RequestStatus.ACCEPTED);
+
+        assertThatThrownBy(() -> service.convertToScheduled(pending.getId(), conversion(), OTHER_CLIENT))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> service.convertToScheduled(pending.getId(), conversion(), SERVICE))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> service.convertToScheduled(accepted.getId(), conversion(), CLIENT))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("REQUEST_NOT_CONVERTIBLE"));
+    }
+
+    @Test
+    void theConversionNeedsAFutureSlot() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+        ConvertRequestDTO past = new ConvertRequestDTO("Calle 8", 3L, List.of(slot(Duration.ofDays(-2), Duration.ofHours(3))));
+
+        assertThatThrownBy(() -> service.convertToScheduled(pending.getId(), past, CLIENT))
+                .isInstanceOf(InvalidRequestDataException.class);
     }
 
     @Test

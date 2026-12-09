@@ -41,7 +41,7 @@ public class ServiceRequest {
     private Long providerId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "mode", nullable = false, updatable = false)
+    @Column(name = "mode", nullable = false)
     private RequestMode mode;
 
     @Enumerated(EnumType.STRING)

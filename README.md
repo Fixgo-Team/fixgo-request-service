@@ -71,6 +71,7 @@ Sin token o con token inválido responde `401 UNAUTHORIZED`; con token válido p
 | `POST` | `/api/v1/requests` | RF3.1, RF3.2 (programada: dirección y `zoneId` obligatorios) | 201 + cabecera `Location` |
 | `PUT` | `/api/v1/requests/{id}` | RF3.3 (solo `PENDING` u `OPEN`) | 200 |
 | `PATCH` | `/api/v1/requests/{id}/cancel` | RF3.4, RN-08 (borrado lógico) | 200 |
+| `PATCH` | `/api/v1/requests/{id}/convert` | RF3.6: el cliente dueño convierte su urgencia `PENDING` en programada `OPEN` con `address`, `zoneId` y `dateSlots`; se retiran las ofertas de dispatch | 200 |
 | `PATCH` | `/api/v1/requests/{id}/status` | RF4.2, tabla 26 (ver «Cambio de estado») | 200 |
 | `POST` | `/api/v1/requests/{id}/unanswered` | RF3.6. Solo `SERVICE` (dispatch): nadie aceptó la urgencia; se avisa al cliente y sigue `PENDING`. 409 si ya no espera profesional | 200 |
 
