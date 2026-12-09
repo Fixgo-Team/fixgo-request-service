@@ -148,6 +148,19 @@ Los identificadores son numéricos (`BIGINT`, BD-02). En una solicitud urgente, 
 
 > Mientras `catalog-provider-service` y `notification-service` publican su API, se usan `FakeCatalogClient` y `FakeNotificationClient` (paquete `clients`). Se reemplazan sin tocar el servicio ni el controlador.
 
+### Plazos automáticos (RF3.9)
+
+Los plazos se guardan en la tabla `request_deadlines` y no en memoria (RNF-29), así que cualquier instancia puede cumplirlos.
+- **Vencimiento de una programada:** si no tiene cotización aceptada, pasa a `EXPIRED` a los 7 días de crearse o convertirse. Sus cotizaciones abiertas también vencen y se avisa al cliente.
+- **Cotizaciones vencidas:** una cotización abierta cuya fecha `validUntil` ya pasó queda `EXPIRED`.
+- **Cuándo se revisa:** el temporizador corre cada 60 s y procesa cada plazo con su fila bloqueada (`SKIP LOCKED`), así dos instancias no cumplen el mismo plazo.
+
+| Variable | Por defecto |
+|---|---|
+| `SCHEDULED_EXPIRY` | `7d` |
+| `DEADLINES_SCHEDULER_ENABLED` | `true` |
+| `DEADLINES_SCHEDULER_DELAY` | `60s` |
+
 ### Conexión con dispatch-matchmaking
 
 `DispatchRestClient` llama a dispatch para emparejar cada urgencia nueva (`POST /api/v1/matchings`) y para retirar sus ofertas al cancelarla (`POST /api/v1/matchings/{id}/withdraw`). Dispatch, a su vez, llama a este servicio para asignar al profesional (`PATCH .../status`) y para avisar una urgencia sin respuesta (`POST .../unanswered`).

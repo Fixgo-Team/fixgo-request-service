@@ -133,6 +133,19 @@ class QuoteRepositoryIT {
         assertThat(slotAfter).isNull();
     }
 
+    @Test
+    void overdueOpenQuotesExpire() {
+        Quote overdue = quotes.saveAndFlush(quote(301L));
+        Quote valid = quotes.saveAndFlush(quote(302L));
+
+        // RF3.7: a los 6 días la primera ya venció (validez de 5) y la otra se dejó con 7
+        jdbc.update("UPDATE quotes SET valid_until = ? WHERE id = ?",
+                java.sql.Timestamp.from(now.plus(Duration.ofDays(7))), valid.getId());
+        assertThat(quotes.expireOverdue(now.plus(Duration.ofDays(6)))).isEqualTo(1);
+        assertThat(quotes.findById(overdue.getId())).get().extracting(Quote::getStatus).isEqualTo(QuoteStatus.EXPIRED);
+        assertThat(quotes.findById(valid.getId())).get().extracting(Quote::getStatus).isEqualTo(QuoteStatus.OPEN);
+    }
+
     private Quote quote(Long providerId) {
         Quote quote = new Quote();
         quote.setRequestId(requestId);
