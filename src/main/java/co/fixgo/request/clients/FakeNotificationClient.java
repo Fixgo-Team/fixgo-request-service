@@ -34,6 +34,12 @@ public class FakeNotificationClient implements NotificationClient {
     }
 
     @Override
+    public void notifyUrgentUnanswered(ServiceRequest request) {
+        log.info("Notificación simulada: nadie aceptó la urgencia {}; el cliente {} puede convertirla o cancelarla",
+                request.getId(), request.getClientId());
+    }
+
+    @Override
     public void notifyProviders(ServiceRequest request, List<Long> providerIds) {
         log.info("Notificación simulada: la solicitud {} se avisó a {} profesionales", request.getId(), providerIds.size());
     }

@@ -288,6 +288,23 @@ class RequestControllerTest {
     }
 
     @Test
+    void dispatchWarnsAnUnansweredUrgency() throws Exception {
+        ServiceRequest pending = stored(10L, 55L, null);
+
+        mockMvc.perform(post("/api/v1/requests/10/unanswered").with(user(55L, "CLIENT")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/requests/10/unanswered").with(user(9L, "SERVICE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+        verify(notificationClient).notifyUrgentUnanswered(pending);
+
+        pending.setStatus(RequestStatus.ACCEPTED);
+        mockMvc.perform(post("/api/v1/requests/10/unanswered").with(user(9L, "SERVICE")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("REQUEST_NOT_WAITING"));
+    }
+
+    @Test
     void assignedProviderAdvancesTheStatusAndOthersCannot() throws Exception {
         ServiceRequest accepted = stored(10L, 55L, 77L);
         accepted.setStatus(RequestStatus.ACCEPTED);

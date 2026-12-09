@@ -94,4 +94,12 @@ public class RequestController {
                                                                         @Valid @RequestBody ChangeStatusDTO dto) {
         return ResponseEntity.ok(new ApiResponse<>(requestService.changeStatus(id, dto, actorProvider.current())));
     }
+
+    @PostMapping("/{id}/unanswered")
+    @Operation(summary = "Avisar que nadie aceptó una urgencia",
+            description = "RF3.6. Solo SERVICE (dispatch-matchmaking). Avisa al cliente para que convierta o cancele; "
+                    + "la urgencia sigue PENDING. Responde 409 si ya no es una urgencia esperando profesional.")
+    public ResponseEntity<ApiResponse<RequestResponseDTO>> markUnanswered(@PathVariable Long id) {
+        return ResponseEntity.ok(new ApiResponse<>(requestService.markUnanswered(id, actorProvider.current())));
+    }
 }

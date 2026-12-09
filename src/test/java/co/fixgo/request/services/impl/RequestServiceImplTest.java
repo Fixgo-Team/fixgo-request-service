@@ -691,6 +691,39 @@ class RequestServiceImplTest {
     }
 
     @Test
+    void dispatchWarnsThatNobodyAcceptedTheUrgency() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        RequestResponseDTO result = service.markUnanswered(pending.getId(), SERVICE);
+
+        assertThat(result.getStatus()).isEqualTo(RequestStatus.PENDING);
+        verify(notificationClient).notifyUrgentUnanswered(pending);
+    }
+
+    @Test
+    void onlyTheSystemWarnsAnUnansweredUrgency() {
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+
+        assertThatThrownBy(() -> service.markUnanswered(pending.getId(), CLIENT))
+                .isInstanceOf(ForbiddenOperationException.class);
+        verify(notificationClient, never()).notifyUrgentUnanswered(any());
+    }
+
+    @Test
+    void theWarningDoesNotApplyIfTheUrgencyIsNoLongerWaiting() {
+        ServiceRequest cancelled = existing(RequestStatus.CANCELLED);
+        ServiceRequest scheduled = existing(RequestStatus.PENDING);
+        scheduled.setMode(RequestMode.SCHEDULED);
+
+        assertThatThrownBy(() -> service.markUnanswered(cancelled.getId(), SERVICE))
+                .isInstanceOfSatisfying(BusinessRuleException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("REQUEST_NOT_WAITING"));
+        assertThatThrownBy(() -> service.markUnanswered(scheduled.getId(), SERVICE))
+                .isInstanceOf(BusinessRuleException.class);
+        verify(notificationClient, never()).notifyUrgentUnanswered(any());
+    }
+
+    @Test
     void systemMustSayWhichProviderItAssigned() {
         ServiceRequest pending = existing(RequestStatus.PENDING);
 
