@@ -12,6 +12,7 @@ import co.fixgo.request.repositories.RequestPhotoRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.AuditService;
 import co.fixgo.request.services.PhotoService;
 import java.time.Clock;
 import java.time.Instant;
@@ -34,11 +35,14 @@ public class PhotoServiceImpl implements PhotoService {
 
     private final ServiceRequestRepository requests;
     private final RequestPhotoRepository photos;
+    private final AuditService audit;
     private final Clock clock;
 
-    public PhotoServiceImpl(ServiceRequestRepository requests, RequestPhotoRepository photos, Clock clock) {
+    public PhotoServiceImpl(ServiceRequestRepository requests, RequestPhotoRepository photos, AuditService audit,
+                            Clock clock) {
         this.requests = requests;
         this.photos = photos;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -54,6 +58,7 @@ public class PhotoServiceImpl implements PhotoService {
                         "Una solicitud " + (max == MAX_URGENT ? "urgente" : "programada") + " admite máximo " + max + " fotos."));
         RequestPhoto saved = photos.save(new RequestPhoto(requestId, dto.fileUrl().trim(), position,
                 Instant.now(clock).truncatedTo(ChronoUnit.SECONDS)));
+        audit.record(actor, "PHOTO_ADDED", "photos", requestId, "posición " + position);
         return PhotoResponseDTO.from(saved);
     }
 
@@ -74,6 +79,7 @@ public class PhotoServiceImpl implements PhotoService {
         RequestPhoto photo = photos.findByIdAndRequestId(photoId, requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("La foto " + photoId + " no existe."));
         photos.delete(photo);
+        audit.record(actor, "PHOTO_REMOVED", "photos", requestId, "posición " + photo.getPosition());
     }
 
     private boolean canSee(ServiceRequest request, CurrentActor actor) {

@@ -21,6 +21,7 @@ import co.fixgo.request.repositories.RequestPhotoRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.AuditService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -42,7 +43,8 @@ class PhotoServiceImplTest {
 
     private final ServiceRequestRepository requests = mock(ServiceRequestRepository.class);
     private final RequestPhotoRepository photos = mock(RequestPhotoRepository.class);
-    private final PhotoServiceImpl service = new PhotoServiceImpl(requests, photos, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final AuditService audit = mock(AuditService.class);
+    private final PhotoServiceImpl service = new PhotoServiceImpl(requests, photos, audit, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private ServiceRequest request;
 
@@ -70,6 +72,7 @@ class PhotoServiceImplTest {
         assertThat(added.position()).isEqualTo(2);
         assertThat(added.fileUrl()).isEqualTo("https://cdn.fixgo.co/a.jpg");
         assertThat(added.createdAt()).isEqualTo(NOW);
+        verify(audit).record(OWNER, "PHOTO_ADDED", "photos", 10L, "posición 2");
     }
 
     @Test
@@ -108,6 +111,7 @@ class PhotoServiceImplTest {
         service.delete(10L, 1L, OWNER);
 
         verify(photos).delete(photo);
+        verify(audit).record(OWNER, "PHOTO_REMOVED", "photos", 10L, "posición 1");
         assertThatThrownBy(() -> service.delete(10L, 2L, OWNER)).isInstanceOf(ResourceNotFoundException.class);
     }
 

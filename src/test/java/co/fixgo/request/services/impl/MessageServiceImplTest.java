@@ -24,6 +24,7 @@ import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.AuditService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -49,8 +50,9 @@ class MessageServiceImplTest {
     private final QuoteRepository quotes = mock(QuoteRepository.class);
     private final MessageRepository messages = mock(MessageRepository.class);
     private final NotificationClient notificationClient = mock(NotificationClient.class);
+    private final AuditService audit = mock(AuditService.class);
     private final MessageServiceImpl service = new MessageServiceImpl(requests, quotes, messages, notificationClient,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            audit, Clock.fixed(NOW, ZoneOffset.UTC));
 
     private ServiceRequest request;
 
@@ -79,6 +81,7 @@ class MessageServiceImplTest {
         assertThat(sent.body()).isEqualTo("¿Puede el sábado?");
         assertThat(sent.sentAt()).isEqualTo(NOW);
         verify(notificationClient).notifyMessage(any(ServiceRequest.class), any(Message.class));
+        verify(audit).record(CLIENT, "MESSAGE_SENT", "messages", 10L, "conversación con el profesional 201");
     }
 
     @Test

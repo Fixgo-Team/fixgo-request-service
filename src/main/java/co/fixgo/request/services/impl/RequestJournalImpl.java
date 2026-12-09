@@ -8,6 +8,7 @@ import co.fixgo.request.models.StatusChange;
 import co.fixgo.request.repositories.RequestDeadlineRepository;
 import co.fixgo.request.repositories.StatusChangeRepository;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.AuditService;
 import co.fixgo.request.services.RequestJournal;
 import java.time.Clock;
 import java.time.Duration;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>RF4.5, RN-08: una fila en el historial.</li>
  *   <li>RF3.9: al entrar una programada en OPEN (al crearla o convertirla) se programa su vencimiento; al salir
  *       de OPEN se cancela.</li>
+ *   <li>BD-06: un registro de auditoría.</li>
  * </ul>
  */
 @Service
@@ -31,16 +33,19 @@ public class RequestJournalImpl implements RequestJournal {
 
     /** Tamaño de la columna reason (V5). */
     static final int MAX_REASON = 500;
+    static final String MODULE = "requests";
 
     private final StatusChangeRepository history;
     private final RequestDeadlineRepository deadlines;
+    private final AuditService audit;
     private final Duration scheduledExpiry;
     private final Clock clock;
 
-    public RequestJournalImpl(StatusChangeRepository history, RequestDeadlineRepository deadlines,
+    public RequestJournalImpl(StatusChangeRepository history, RequestDeadlineRepository deadlines, AuditService audit,
                               @Value("${fixgo.deadlines.scheduled-expiry:7d}") Duration scheduledExpiry, Clock clock) {
         this.history = history;
         this.deadlines = deadlines;
+        this.audit = audit;
         this.scheduledExpiry = scheduledExpiry;
         this.clock = clock;
     }
@@ -56,6 +61,14 @@ public class RequestJournalImpl implements RequestJournal {
         history.save(new StatusChange(request.getId(), from, request.getStatus(), actor.userId(), actor.role(),
                 cleanReason, now));
         scheduleOrCancelExpiry(request, from, now);
+        audit.record(actor, from == null ? "REQUEST_CREATED" : "STATUS_" + request.getStatus(), MODULE,
+                request.getId(), (from == null ? "" : from + " -> ") + request.getStatus());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void activity(Long requestId, CurrentActor actor, String action, String module) {
+        audit.record(actor, action, module, requestId, null);
     }
 
     private void scheduleOrCancelExpiry(ServiceRequest request, RequestStatus from, Instant now) {
