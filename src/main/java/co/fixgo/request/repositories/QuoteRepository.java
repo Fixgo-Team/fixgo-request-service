@@ -36,4 +36,10 @@ public interface QuoteRepository extends JpaRepository<Quote, Long> {
                      @Param("current") QuoteStatus current,
                      @Param("target") QuoteStatus target,
                      @Param("exceptId") Long exceptId);
+
+    /** RF3.7: las cotizaciones abiertas cuya validez ya pasó quedan EXPIRED. @return cuántas cambió */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE Quote q SET q.status = co.fixgo.request.models.QuoteStatus.EXPIRED, q.updatedAt = CURRENT_TIMESTAMP "
+            + "WHERE q.status = co.fixgo.request.models.QuoteStatus.OPEN AND q.validUntil <= :now")
+    int expireOverdue(@Param("now") java.time.Instant now);
 }
