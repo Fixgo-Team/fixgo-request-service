@@ -26,6 +26,7 @@ import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ApiSecurityErrorHandler;
 import co.fixgo.request.security.JwtCurrentActorProvider;
+import co.fixgo.request.services.RequestJournal;
 import co.fixgo.request.services.impl.QuoteServiceImpl;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -54,6 +55,9 @@ import org.springframework.test.web.servlet.MockMvc;
         QuoteServiceImpl.class, QuoteMapper.class, RequestMapper.class, RequestTransitionPolicy.class,
         ClockConfig.class})
 class QuoteControllerTest {
+
+    @MockitoBean
+    private RequestJournal journal;
 
     @Autowired
     private MockMvc mockMvc;

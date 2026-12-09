@@ -31,6 +31,7 @@ import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.RequestJournal;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -47,6 +48,8 @@ import org.junit.jupiter.api.Test;
  * interfaces: sin base de datos ni Spring.
  */
 class QuoteServiceImplTest {
+
+    private RequestJournal journal;
 
     private static final Instant NOW = Instant.parse("2026-11-12T01:30:00Z");
 
@@ -77,8 +80,9 @@ class QuoteServiceImplTest {
         slotRepository = mock(RequestDateSlotRepository.class);
         quoteRepository = mock(QuoteRepository.class);
         notificationClient = mock(NotificationClient.class);
+        journal = mock(RequestJournal.class);
         service = new QuoteServiceImpl(requestRepository, slotRepository, quoteRepository, new QuoteMapper(),
-                new RequestMapper(), notificationClient, new RequestTransitionPolicy(),
+                new RequestMapper(), notificationClient, new RequestTransitionPolicy(), journal,
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
         when(quoteRepository.save(any(Quote.class))).thenAnswer(invocation -> {
@@ -287,6 +291,8 @@ class QuoteServiceImplTest {
         assertThat(result.getAgreedValue()).isEqualByComparingTo("120000.00");
         verify(quoteRepository).changeStatus(REQUEST_ID, QuoteStatus.OPEN, QuoteStatus.REJECTED, QUOTE_ID);
         verify(notificationClient).notifyStatusChanged(any(ServiceRequest.class));
+        verify(journal).statusChanged(any(ServiceRequest.class), org.mockito.ArgumentMatchers.eq(RequestStatus.OPEN),
+                org.mockito.ArgumentMatchers.eq(CLIENT), org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test

@@ -38,6 +38,11 @@ import co.fixgo.request.policies.VehicleDataPolicy;
 import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
+import co.fixgo.request.repositories.StatusChangeRepository;
+import co.fixgo.request.services.RequestJournal;
+import co.fixgo.request.models.StatusChange;
+import co.fixgo.request.dto.StatusChangeDTO;
+import java.time.LocalDate;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
 import java.math.BigDecimal;
@@ -76,6 +81,8 @@ class RequestServiceImplTest {
     private CatalogClient catalogClient;
     private NotificationClient notificationClient;
     private DispatchClient dispatchClient;
+    private RequestJournal journal;
+    private StatusChangeRepository statusHistory;
     private ProviderDirectory providerDirectory;
     private RequestServiceImpl service;
 
@@ -88,9 +95,11 @@ class RequestServiceImplTest {
         quoteRepository = mock(QuoteRepository.class);
         dispatchClient = mock(DispatchClient.class);
         providerDirectory = mock(ProviderDirectory.class);
+        journal = mock(RequestJournal.class);
+        statusHistory = mock(StatusChangeRepository.class);
         service = new RequestServiceImpl(repository, slotRepository, quoteRepository, new RequestMapper(), catalogClient,
                 notificationClient, dispatchClient, providerDirectory, new RequestTransitionPolicy(),
-                List.of(new VehicleDataPolicy()), Clock.fixed(NOW, ZoneOffset.UTC));
+                List.of(new VehicleDataPolicy()), journal, statusHistory, Clock.fixed(NOW, ZoneOffset.UTC));
         when(slotRepository.saveAll(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
 
         when(catalogClient.findServiceType(serviceTypeId)).thenReturn(Optional.of(serviceType(true, true)));
@@ -688,6 +697,61 @@ class RequestServiceImplTest {
                 new ChangeStatusDTO(RequestStatus.ACCEPTED, 201L), SERVICE);
 
         assertThat(result.getProviderId()).isEqualTo(201L);
+    }
+
+    // ---------- RF4.5 y RN-08: historial ----------
+
+    @Test
+    void everyStatusChangeGoesToTheJournal() {
+        RequestResponseDTO created = service.create(urgentDto(), CLIENT);
+        verify(journal).statusChanged(any(ServiceRequest.class), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(CLIENT),
+                org.mockito.ArgumentMatchers.isNull());
+
+        ServiceRequest pending = existing(RequestStatus.PENDING);
+        service.changeStatus(pending.getId(), new ChangeStatusDTO(RequestStatus.ACCEPTED, 201L), SERVICE);
+        verify(journal).statusChanged(pending, RequestStatus.PENDING, SERVICE, null);
+
+        ServiceRequest toCancel = existing(RequestStatus.PENDING);
+        service.cancel(toCancel.getId(), new CancelRequestDTO("  Ya no lo necesito  "), CLIENT);
+        verify(journal).statusChanged(toCancel, RequestStatus.PENDING, CLIENT, "Ya no lo necesito");
+        assertThat(created.getStatus()).isEqualTo(RequestStatus.PENDING);
+    }
+
+    @Test
+    void participantsAndTheSystemReadTheHistory() {
+        ServiceRequest request = existing(RequestStatus.ACCEPTED);
+        when(statusHistory.findByRequestIdOrderByChangedAtAscIdAsc(request.getId())).thenReturn(List.of(
+                new StatusChange(request.getId(), null, RequestStatus.PENDING, 55L, ActorRole.CLIENT, null, NOW),
+                new StatusChange(request.getId(), RequestStatus.PENDING, RequestStatus.ACCEPTED, 9L, ActorRole.SERVICE,
+                        null, NOW.plusSeconds(60))));
+
+        List<StatusChangeDTO> history = service.findHistory(request.getId(), CLIENT);
+
+        assertThat(history).extracting(StatusChangeDTO::toStatus).containsExactly(RequestStatus.PENDING, RequestStatus.ACCEPTED);
+        assertThat(history.get(0).fromStatus()).isNull();
+        assertThat(service.findHistory(request.getId(), SERVICE)).hasSize(2);
+        assertThatThrownBy(() -> service.findHistory(request.getId(), OTHER_CLIENT))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void theListCanBeFilteredByDateAndServiceType() {
+        ServiceRequest oldOne = existing(RequestStatus.COMPLETED);
+        oldOne.setCreatedAt(java.time.Instant.parse("2026-10-01T15:00:00Z"));
+        ServiceRequest recent = existing(RequestStatus.COMPLETED);
+        recent.setCreatedAt(java.time.Instant.parse("2026-11-10T04:30:00Z")); // 9 nov, 11:30 p. m. en Colombia
+        ServiceRequest otherType = existing(RequestStatus.COMPLETED);
+        otherType.setServiceTypeId(99L);
+        otherType.setCreatedAt(java.time.Instant.parse("2026-11-09T15:00:00Z"));
+        when(repository.findByClientIdOrderByCreatedAtDesc(55L)).thenReturn(List.of(recent, otherType, oldOne));
+
+        assertThat(service.findAll(null, null, null, LocalDate.parse("2026-11-01"), LocalDate.parse("2026-11-09"), CLIENT))
+                .extracting(RequestResponseDTO::getId).containsExactly(recent.getId(), otherType.getId());
+        assertThat(service.findAll(null, null, serviceTypeId, null, null, CLIENT))
+                .extracting(RequestResponseDTO::getId).containsExactly(recent.getId(), oldOne.getId());
+        assertThat(service.findAll(null, null, null, null, null, CLIENT)).hasSize(3);
+        assertThatThrownBy(() -> service.findAll(null, null, null, LocalDate.parse("2026-11-09"),
+                LocalDate.parse("2026-11-01"), CLIENT)).isInstanceOf(InvalidRequestDataException.class);
     }
 
     @Test

@@ -31,6 +31,8 @@ import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ApiSecurityErrorHandler;
 import co.fixgo.request.security.JwtCurrentActorProvider;
+import co.fixgo.request.services.RequestJournal;
+import co.fixgo.request.repositories.StatusChangeRepository;
 import co.fixgo.request.services.impl.RequestServiceImpl;
 import java.math.BigDecimal;
 import java.util.List;
@@ -56,6 +58,12 @@ import org.springframework.test.web.servlet.MockMvc;
         RequestServiceImpl.class, RequestMapper.class, RequestTransitionPolicy.class, VehicleDataPolicy.class,
         ClockConfig.class})
 class RequestControllerTest {
+
+    @MockitoBean
+    private RequestJournal journal;
+
+    @MockitoBean
+    private StatusChangeRepository statusHistory;
 
     private static final String URGENT_BODY = "{\"serviceTypeId\":7,\"mode\":\"URGENT\","
             + "\"description\":\"El carro no enciende\",\"latitude\":2.9273,\"longitude\":-75.2819}";
@@ -285,6 +293,29 @@ class RequestControllerTest {
         mockMvc.perform(get("/actuator/metrics")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/actuator/metrics").with(user(55L, "CLIENT"))).andExpect(status().isForbidden());
         mockMvc.perform(get("/actuator/metrics").with(user(1L, "ADMIN"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theOwnerReadsTheHistoryAndOthersCannot() throws Exception {
+        stored(10L, 55L, null);
+        when(statusHistory.findByRequestIdOrderByChangedAtAscIdAsc(10L)).thenReturn(java.util.List.of(
+                new co.fixgo.request.models.StatusChange(10L, null, RequestStatus.PENDING, 55L,
+                        co.fixgo.request.security.ActorRole.CLIENT, null, java.time.Instant.parse("2026-12-09T15:00:00Z"))));
+
+        mockMvc.perform(get("/api/v1/requests/10/history").with(user(55L, "CLIENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].toStatus").value("PENDING"))
+                .andExpect(jsonPath("$.data[0].changedByRole").value("CLIENT"));
+        mockMvc.perform(get("/api/v1/requests/10/history").with(user(56L, "CLIENT")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void theListRejectsAnInvertedDateRange() throws Exception {
+        mockMvc.perform(get("/api/v1/requests").param("from", "2026-11-09").param("to", "2026-11-01")
+                        .with(user(55L, "CLIENT")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.to").exists());
     }
 
     @Test

@@ -22,6 +22,7 @@ import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.RequestJournal;
 import co.fixgo.request.services.QuoteService;
 import java.time.Clock;
 import java.time.Duration;
@@ -47,6 +48,7 @@ public class QuoteServiceImpl implements QuoteService {
     private final RequestMapper requestMapper;
     private final NotificationClient notificationClient;
     private final RequestTransitionPolicy transitionPolicy;
+    private final RequestJournal journal;
     private final Clock clock;
 
     public QuoteServiceImpl(ServiceRequestRepository requestRepository,
@@ -56,6 +58,7 @@ public class QuoteServiceImpl implements QuoteService {
                             RequestMapper requestMapper,
                             NotificationClient notificationClient,
                             RequestTransitionPolicy transitionPolicy,
+                            RequestJournal journal,
                             Clock clock) {
         this.requestRepository = requestRepository;
         this.slotRepository = slotRepository;
@@ -64,6 +67,7 @@ public class QuoteServiceImpl implements QuoteService {
         this.requestMapper = requestMapper;
         this.notificationClient = notificationClient;
         this.transitionPolicy = transitionPolicy;
+        this.journal = journal;
         this.clock = clock;
     }
 
@@ -148,6 +152,7 @@ public class QuoteServiceImpl implements QuoteService {
         // RN-09: en una programada el valor acordado es el de la cotización aceptada
         request.setAgreedValue(quote.getPrice());
         ServiceRequest saved = requestRepository.save(request);
+        journal.statusChanged(saved, RequestStatus.OPEN, actor, null);
         notificationClient.notifyStatusChanged(saved);
         return requestMapper.toResponse(saved, slotRepository.findByRequestIdOrderByStartsAtAsc(requestId));
     }
