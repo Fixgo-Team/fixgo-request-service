@@ -16,6 +16,7 @@ import co.fixgo.request.repositories.RequestDeadlineRepository;
 import co.fixgo.request.repositories.StatusChangeRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.AuditService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,7 +35,8 @@ class RequestJournalImplTest {
 
     private final StatusChangeRepository history = mock(StatusChangeRepository.class);
     private final RequestDeadlineRepository deadlines = mock(RequestDeadlineRepository.class);
-    private final RequestJournalImpl journal = new RequestJournalImpl(history, deadlines, Duration.ofDays(7),
+    private final AuditService audit = mock(AuditService.class);
+    private final RequestJournalImpl journal = new RequestJournalImpl(history, deadlines, audit, Duration.ofDays(7),
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     private StatusChange saved() {
@@ -113,5 +115,16 @@ class RequestJournalImplTest {
 
         verify(deadlines).cancelPending(10L, RequestDeadline.Type.SCHEDULED_EXPIRY);
         verify(deadlines, never()).save(any());
+    }
+
+    @Test
+    void everyChangeAndActivityIsAudited() {
+        journal.statusChanged(request(RequestMode.URGENT, RequestStatus.PENDING), null, CLIENT, null);
+        journal.statusChanged(request(RequestMode.URGENT, RequestStatus.CANCELLED), RequestStatus.PENDING, CLIENT, "Motivo");
+        journal.activity(10L, CLIENT, "REQUEST_UPDATED", "requests");
+
+        verify(audit).record(CLIENT, "REQUEST_CREATED", "requests", 10L, "PENDING");
+        verify(audit).record(CLIENT, "STATUS_CANCELLED", "requests", 10L, "PENDING -> CANCELLED");
+        verify(audit).record(CLIENT, "REQUEST_UPDATED", "requests", 10L, null);
     }
 }

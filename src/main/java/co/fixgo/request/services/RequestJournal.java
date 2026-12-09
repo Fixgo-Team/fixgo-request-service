@@ -18,4 +18,13 @@ public interface RequestJournal {
      * @param reason  motivo (obligatorio al cancelar, RF3.4); null si no aplica
      */
     void statusChanged(ServiceRequest request, RequestStatus from, CurrentActor actor, String reason);
+
+    /**
+     * Operación sobre la solicitud que no cambia su estado (por ejemplo, editarla o cotizarla): queda en la
+     * auditoría (BD-06).
+     *
+     * @param action acción en mayúsculas, por ejemplo REQUEST_UPDATED
+     * @param module módulo, por ejemplo requests o quotes
+     */
+    void activity(Long requestId, CurrentActor actor, String action, String module);
 }

@@ -102,6 +102,7 @@ public class QuoteServiceImpl implements QuoteService {
         }
 
         Quote saved = quoteRepository.save(quoteMapper.toEntity(requestId, actor.userId(), dto));
+        journal.activity(requestId, actor, "QUOTE_CREATED", "quotes");
         notificationClient.notifyQuoteReceived(request, saved);
         return quoteMapper.toResponse(saved);
     }

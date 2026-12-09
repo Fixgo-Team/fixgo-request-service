@@ -15,6 +15,7 @@ import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.AuditService;
 import co.fixgo.request.services.MessageService;
 import java.time.Clock;
 import java.time.Instant;
@@ -40,14 +41,16 @@ public class MessageServiceImpl implements MessageService {
     private final QuoteRepository quotes;
     private final MessageRepository messages;
     private final NotificationClient notificationClient;
+    private final AuditService audit;
     private final Clock clock;
 
     public MessageServiceImpl(ServiceRequestRepository requests, QuoteRepository quotes, MessageRepository messages,
-                              NotificationClient notificationClient, Clock clock) {
+                              NotificationClient notificationClient, AuditService audit, Clock clock) {
         this.requests = requests;
         this.quotes = quotes;
         this.messages = messages;
         this.notificationClient = notificationClient;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -70,6 +73,7 @@ public class MessageServiceImpl implements MessageService {
         }
         Message saved = messages.save(new Message(requestId, providerId, actor.userId(), actor.role(), body, photoUrl,
                 Instant.now(clock).truncatedTo(ChronoUnit.SECONDS)));
+        audit.record(actor, "MESSAGE_SENT", "messages", requestId, "conversación con el profesional " + providerId);
         notificationClient.notifyMessage(request, saved);
         return MessageResponseDTO.from(saved);
     }

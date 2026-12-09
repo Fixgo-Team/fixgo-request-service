@@ -207,6 +207,7 @@ public class RequestServiceImpl implements RequestService {
             slotRepository.deleteByRequestId(saved.getId());
             slotRepository.saveAll(requestMapper.toSlots(saved.getId(), dto.getDateSlots()));
         }
+        journal.activity(saved.getId(), actor, "REQUEST_UPDATED", "requests");
         return toResponse(saved);
     }
 

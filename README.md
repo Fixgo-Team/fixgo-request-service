@@ -148,6 +148,13 @@ Los identificadores son numéricos (`BIGINT`, BD-02). En una solicitud urgente, 
 
 > Mientras `catalog-provider-service` y `notification-service` publican su API, se usan `FakeCatalogClient` y `FakeNotificationClient` (paquete `clients`). Se reemplazan sin tocar el servicio ni el controlador.
 
+### Auditoría (RF7.1, BD-06)
+
+`audit_log` tiene la misma estructura que en los demás servicios: usuario, rol, acción, módulo, entidad, resultado, detalle, IP y fecha. Solo admite inserciones: el repositorio no ofrece métodos para editar ni borrar.
+
+- **Qué se registra:** cada cambio de estado (`REQUEST_CREATED`, `STATUS_<estado>`), la edición de una solicitud (`REQUEST_UPDATED`), cada cotización nueva (`QUOTE_CREATED`), cada mensaje (`MESSAGE_SENT`) y las fotos (`PHOTO_ADDED`, `PHOTO_REMOVED`).
+- **Consulta:** `GET /api/v1/audit?from=&to=&userId=&action=&module=&limit=`. Solo la pueden usar `ADMIN` y `SERVICE`, este último para que `auth-service` combine la auditoría de todos los servicios. Devuelve del registro más reciente al más antiguo, con un máximo de 500.
+
 ### Fotos (RF3.1, RF3.2)
 
 | Método | Ruta | Quién | Respuesta |
