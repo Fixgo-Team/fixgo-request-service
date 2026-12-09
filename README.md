@@ -148,6 +148,18 @@ Los identificadores son numéricos (`BIGINT`, BD-02). En una solicitud urgente, 
 
 > Mientras `catalog-provider-service` y `notification-service` publican su API, se usan `FakeCatalogClient` y `FakeNotificationClient` (paquete `clients`). Se reemplazan sin tocar el servicio ni el controlador.
 
+### Chat (RF5.4)
+
+| Método | Ruta | Quién | Respuesta |
+|---|---|---|---|
+| `POST` | `/api/v1/requests/{id}/messages` | El cliente dueño (con `providerId`) o un profesional que cotizó o está asignado | 201 |
+| `GET` | `/api/v1/requests/{id}/messages?providerId=` | El cliente dueño y el administrador (con `providerId`); el profesional lee la suya | 200 |
+
+- **Una conversación por pareja:** cada profesional tiene su propia conversación con el cliente.
+- **Contenido:** el cuerpo `{providerId, body, photoUrl}` lleva texto, foto (dirección `https` ya subida) o ambos.
+- **Aviso:** la otra parte recibe una notificación de cada mensaje nuevo.
+- **Cierre:** el chat se cierra cuando la solicitud se completa, se cancela o vence (409 `CHAT_CLOSED`). Lo ya escrito se puede seguir leyendo.
+
 ### Plazos automáticos (RF3.9)
 
 Los plazos se guardan en la tabla `request_deadlines` y no en memoria (RNF-29), así que cualquier instancia puede cumplirlos.

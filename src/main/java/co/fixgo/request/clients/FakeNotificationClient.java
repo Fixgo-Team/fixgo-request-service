@@ -1,5 +1,6 @@
 package co.fixgo.request.clients;
 
+import co.fixgo.request.models.Message;
 import co.fixgo.request.models.Quote;
 import co.fixgo.request.models.ServiceRequest;
 import java.util.List;
@@ -37,6 +38,12 @@ public class FakeNotificationClient implements NotificationClient {
     public void notifyUrgentUnanswered(ServiceRequest request) {
         log.info("Notificación simulada: nadie aceptó la urgencia {}; el cliente {} puede convertirla o cancelarla",
                 request.getId(), request.getClientId());
+    }
+
+    @Override
+    public void notifyMessage(ServiceRequest request, Message message) {
+        log.info("Notificación simulada: mensaje nuevo en la solicitud {} (conversación con el profesional {})",
+                request.getId(), message.getProviderId());
     }
 
     @Override
