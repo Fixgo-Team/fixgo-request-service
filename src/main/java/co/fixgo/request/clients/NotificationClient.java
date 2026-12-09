@@ -1,5 +1,6 @@
 package co.fixgo.request.clients;
 
+import co.fixgo.request.models.Message;
 import co.fixgo.request.models.Quote;
 import co.fixgo.request.models.ServiceRequest;
 import java.util.List;
@@ -21,6 +22,9 @@ public interface NotificationClient {
 
     /** Avisa al cliente que nadie aceptó su urgencia, para que la convierta a programada o la cancele (RF3.6). */
     void notifyUrgentUnanswered(ServiceRequest request);
+
+    /** Avisa a la otra parte de la conversación que tiene un mensaje nuevo (RF5.4, RF5.1). */
+    void notifyMessage(ServiceRequest request, Message message);
 
     /** Avisa a los profesionales candidatos de una solicitud programada nueva (RN-02). */
     void notifyProviders(ServiceRequest request, List<Long> providerIds);
