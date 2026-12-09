@@ -65,7 +65,8 @@ Sin token o con token inválido responde `401 UNAUTHORIZED`; con token válido p
 
 | Método | Ruta | Requisito | Respuesta OK |
 |---|---|---|---|
-| `GET` | `/api/v1/requests?clientId=&status=` | RF4.1 | 200 |
+| `GET` | `/api/v1/requests?clientId=&status=&serviceTypeId=&from=&to=` | RF4.1, RF4.5 (`from` y `to` en `aaaa-mm-dd`, inclusive, hora de Colombia) | 200 |
+| `GET` | `/api/v1/requests/{id}/history` | RF4.6, RN-08: cambios de estado con quién, cuándo y motivo | 200 |
 | `GET` | `/api/v1/requests/{id}` | RF4.6 | 200 |
 | `POST` | `/api/v1/requests` | RF3.1, RF3.2 (programada: dirección y `zoneId` obligatorios) | 201 + cabecera `Location` |
 | `PUT` | `/api/v1/requests/{id}` | RF3.3 (solo `PENDING` u `OPEN`) | 200 |
