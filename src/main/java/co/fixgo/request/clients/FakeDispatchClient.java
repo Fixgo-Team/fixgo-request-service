@@ -3,13 +3,11 @@ package co.fixgo.request.clients;
 import co.fixgo.request.models.ServiceRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 /**
- * Implementación TEMPORAL mientras dispatch-matchmaking publica su API: acepta todo y solo escribe en el log.
- * Se reemplaza por DispatchRestClient sin tocar RequestServiceImpl.
+ * Cliente simulado: acepta todo y solo escribe en el log. ClientsConfig lo usa cuando DISPATCH_BASE_URL no
+ * está configurada (desarrollo local y pruebas); con la dirección se usa DispatchRestClient.
  */
-@Component
 public class FakeDispatchClient implements DispatchClient {
 
     private static final Logger log = LoggerFactory.getLogger(FakeDispatchClient.class);
