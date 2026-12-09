@@ -4,9 +4,11 @@ import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
+import co.fixgo.request.dto.StatusChangeDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
 import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.security.CurrentActor;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -44,4 +46,14 @@ public interface RequestService {
      * para que la convierta a programada o la cancele; la urgencia sigue PENDING y la oferta sigue abierta.
      */
     RequestResponseDTO markUnanswered(Long id, CurrentActor actor);
+
+    /**
+     * RF4.5: historial filtrable por fecha de creación (desde y hasta, inclusive, hora de Colombia), estado y
+     * subservicio. Cada filtro es opcional; con todos en null equivale a findAll(clientId, status, actor).
+     */
+    List<RequestResponseDTO> findAll(Long clientId, RequestStatus status, Long serviceTypeId,
+                                     LocalDate from, LocalDate to, CurrentActor actor);
+
+    /** RF4.6 y RN-08: los cambios de estado de una solicitud, del más antiguo al más reciente. */
+    List<StatusChangeDTO> findHistory(Long id, CurrentActor actor);
 }

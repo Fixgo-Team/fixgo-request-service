@@ -10,6 +10,7 @@ import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.DateSlotDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
+import co.fixgo.request.dto.StatusChangeDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
 import co.fixgo.request.exceptions.BusinessRuleException;
 import co.fixgo.request.exceptions.DependencyUnavailableException;
@@ -27,12 +28,16 @@ import co.fixgo.request.policies.RequestTransitionPolicy;
 import co.fixgo.request.repositories.QuoteRepository;
 import co.fixgo.request.repositories.RequestDateSlotRepository;
 import co.fixgo.request.repositories.ServiceRequestRepository;
+import co.fixgo.request.repositories.StatusChangeRepository;
 import co.fixgo.request.security.ActorRole;
 import co.fixgo.request.security.CurrentActor;
+import co.fixgo.request.services.RequestJournal;
 import co.fixgo.request.services.RequestService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -50,6 +55,9 @@ public class RequestServiceImpl implements RequestService {
 
     private static final Logger log = LoggerFactory.getLogger(RequestServiceImpl.class);
 
+    /** Los filtros por fecha del historial (RF4.5) usan la hora de Colombia. */
+    static final ZoneId COLOMBIA = ZoneId.of("America/Bogota");
+
     private final ServiceRequestRepository serviceRequestRepository;
     private final RequestDateSlotRepository slotRepository;
     private final QuoteRepository quoteRepository;
@@ -60,6 +68,8 @@ public class RequestServiceImpl implements RequestService {
     private final ProviderDirectory providerDirectory;
     private final RequestTransitionPolicy transitionPolicy;
     private final List<RequestPolicy> policies;
+    private final RequestJournal journal;
+    private final StatusChangeRepository statusHistory;
     private final Clock clock;
 
     public RequestServiceImpl(ServiceRequestRepository serviceRequestRepository,
@@ -72,6 +82,8 @@ public class RequestServiceImpl implements RequestService {
                               ProviderDirectory providerDirectory,
                               RequestTransitionPolicy transitionPolicy,
                               List<RequestPolicy> policies,
+                              RequestJournal journal,
+                              StatusChangeRepository statusHistory,
                               Clock clock) {
         this.serviceRequestRepository = serviceRequestRepository;
         this.slotRepository = slotRepository;
@@ -83,6 +95,8 @@ public class RequestServiceImpl implements RequestService {
         this.providerDirectory = providerDirectory;
         this.transitionPolicy = transitionPolicy;
         this.policies = policies;
+        this.journal = journal;
+        this.statusHistory = statusHistory;
         this.clock = clock;
     }
 
@@ -116,6 +130,7 @@ public class RequestServiceImpl implements RequestService {
         }
 
         ServiceRequest saved = serviceRequestRepository.save(request);
+        journal.statusChanged(saved, null, actor, null);
         List<RequestDateSlot> slots = List.of();
         if (saved.getMode() == RequestMode.URGENT) {
             // RNF-12: si dispatch no responde, el error deshace la transacción y no queda una urgencia pendiente
@@ -211,6 +226,7 @@ public class RequestServiceImpl implements RequestService {
         request.setCancelledAt(Instant.now(clock));
 
         ServiceRequest saved = serviceRequestRepository.save(request);
+        journal.statusChanged(saved, previous, actor, saved.getCancellationReason());
         if (saved.getMode() == RequestMode.URGENT && previous == RequestStatus.PENDING) {
             withdrawOffers(saved.getId());
         }
@@ -256,6 +272,7 @@ public class RequestServiceImpl implements RequestService {
 
         request.setStatus(target);
         ServiceRequest saved = serviceRequestRepository.save(request);
+        journal.statusChanged(saved, from, actor, null);
         notificationClient.notifyStatusChanged(saved);
         return toResponse(saved);
     }
@@ -272,6 +289,33 @@ public class RequestServiceImpl implements RequestService {
         }
         notificationClient.notifyUrgentUnanswered(request);
         return toResponse(request);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RequestResponseDTO> findAll(Long clientId, RequestStatus status, Long serviceTypeId,
+                                            LocalDate from, LocalDate to, CurrentActor actor) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new InvalidRequestDataException("to", "La fecha final no puede ser anterior a la inicial.");
+        }
+        List<RequestResponseDTO> all = findAll(clientId, status, actor);
+        Instant start = from == null ? null : from.atStartOfDay(COLOMBIA).toInstant();
+        Instant end = to == null ? null : to.plusDays(1).atStartOfDay(COLOMBIA).toInstant();
+        return all.stream()
+                .filter(r -> serviceTypeId == null || serviceTypeId.equals(r.getServiceTypeId()))
+                .filter(r -> start == null || !r.getCreatedAt().isBefore(start))
+                .filter(r -> end == null || r.getCreatedAt().isBefore(end))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<StatusChangeDTO> findHistory(Long id, CurrentActor actor) {
+        ServiceRequest request = getOrThrow(id);
+        if (!actor.is(ActorRole.SERVICE) && !isParticipant(request, actor)) {
+            throw new ForbiddenOperationException("No tienes permiso para consultar esta solicitud.");
+        }
+        return statusHistory.findByRequestIdOrderByChangedAtAscIdAsc(id).stream().map(StatusChangeDTO::from).toList();
     }
 
     private RequestResponseDTO toResponse(ServiceRequest request) {

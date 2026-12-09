@@ -5,6 +5,7 @@ import co.fixgo.request.dto.CancelRequestDTO;
 import co.fixgo.request.dto.ChangeStatusDTO;
 import co.fixgo.request.dto.CreateRequestDTO;
 import co.fixgo.request.dto.RequestResponseDTO;
+import co.fixgo.request.dto.StatusChangeDTO;
 import co.fixgo.request.dto.UpdateRequestDTO;
 import co.fixgo.request.models.RequestStatus;
 import co.fixgo.request.security.CurrentActorProvider;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,11 +47,16 @@ public class RequestController {
 
     @GetMapping
     @Operation(summary = "Listar solicitudes", description = "RF4.1. El cliente ve las suyas, el profesional las que tiene asignadas y el administrador todas "
-                    + "(solo el administrador puede filtrar por cliente). Filtro opcional por estado.")
+                    + "(solo el administrador puede filtrar por cliente). RF4.5: filtros opcionales por estado, subservicio y fecha de "
+                    + "creación (from y to en aaaa-mm-dd, inclusive, hora de Colombia).")
     public ResponseEntity<ApiResponse<List<RequestResponseDTO>>> findAll(
             @RequestParam(required = false) Long clientId,
-            @RequestParam(required = false) RequestStatus status) {
-        return ResponseEntity.ok(new ApiResponse<>(requestService.findAll(clientId, status, actorProvider.current())));
+            @RequestParam(required = false) RequestStatus status,
+            @RequestParam(required = false) Long serviceTypeId,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to) {
+        return ResponseEntity.ok(new ApiResponse<>(
+                requestService.findAll(clientId, status, serviceTypeId, from, to, actorProvider.current())));
     }
 
     @GetMapping("/{id}")
@@ -93,6 +100,14 @@ public class RequestController {
     public ResponseEntity<ApiResponse<RequestResponseDTO>> changeStatus(@PathVariable Long id,
                                                                         @Valid @RequestBody ChangeStatusDTO dto) {
         return ResponseEntity.ok(new ApiResponse<>(requestService.changeStatus(id, dto, actorProvider.current())));
+    }
+
+    @GetMapping("/{id}/history")
+    @Operation(summary = "Historial de estados de una solicitud",
+            description = "RF4.6 y RN-08. El cliente dueño, el profesional asignado, el administrador y el sistema. "
+                    + "Del cambio más antiguo al más reciente; fromStatus es null en la creación.")
+    public ResponseEntity<ApiResponse<List<StatusChangeDTO>>> findHistory(@PathVariable Long id) {
+        return ResponseEntity.ok(new ApiResponse<>(requestService.findHistory(id, actorProvider.current())));
     }
 
     @PostMapping("/{id}/unanswered")
