@@ -148,6 +148,18 @@ Los identificadores son numéricos (`BIGINT`, BD-02). En una solicitud urgente, 
 
 > Mientras `catalog-provider-service` y `notification-service` publican su API, se usan `FakeCatalogClient` y `FakeNotificationClient` (paquete `clients`). Se reemplazan sin tocar el servicio ni el controlador.
 
+### Fotos (RF3.1, RF3.2)
+
+| Método | Ruta | Quién | Respuesta |
+|---|---|---|---|
+| `POST` | `/api/v1/requests/{id}/photos` con `{fileUrl}` | El cliente dueño, con la solicitud `PENDING` u `OPEN` | 201 |
+| `GET` | `/api/v1/requests/{id}/photos` | El dueño, el profesional asignado, el administrador y, mientras está abierta, cualquier profesional | 200 |
+| `DELETE` | `/api/v1/requests/{id}/photos/{photoId}` | El cliente dueño, con la solicitud `PENDING` u `OPEN` | 204 |
+
+- **Límite:** máximo 3 fotos en una urgencia y 5 en una programada (409 `PHOTO_LIMIT`).
+- **Base de datos:** la tabla garantiza posiciones únicas, de 1 a 5.
+- **Archivo:** `fileUrl` es la dirección `https` del archivo ya subido al almacenamiento (ADR-007).
+
 ### Chat (RF5.4)
 
 | Método | Ruta | Quién | Respuesta |
